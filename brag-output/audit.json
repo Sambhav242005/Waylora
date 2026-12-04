@@ -1,0 +1,65 @@
+{
+  "source": "Current Waylore World builder /waylore/, fresh captures",
+  "seed": 31821,
+  "parameters": {
+    "duration_seconds": 22,
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "music_gain": 0.32,
+    "creative_values": "defaults"
+  },
+  "decisions": [
+    {
+      "reason": "Use current World builder with pixel terrain, medicine quest and storm simulation",
+      "rejected": "Old merged atlas and archived screenshots"
+    },
+    {
+      "reason": "Use animated current UI captures with reading holds",
+      "rejected": "Fabricated gameplay or generation speed claims"
+    },
+    {
+      "reason": "Settled outro at 20 seconds gives a readable product-bearing poster",
+      "rejected": "Blank entrance frame or arbitrary timestamp"
+    }
+  ],
+  "validation": {
+    "hyperframes_ok": true,
+    "text_contrast_checked": 23,
+    "text_contrast_passed": 23,
+    "media": {
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 1920,
+          "height": 1080,
+          "r_frame_rate": "30/1",
+          "duration": "22.000000",
+          "nb_frames": "660"
+        },
+        {
+          "codec_name": "aac",
+          "r_frame_rate": "0/0",
+          "duration": "22.000000",
+          "nb_frames": "1033"
+        }
+      ],
+      "format": {
+        "duration": "22.000000",
+        "size": "2506472"
+      }
+    },
+    "poster": "Frame 0 replaced only; duration and 660 frames preserved"
+  },
+  "hashes": {
+    "brag.mp4": "464e2f7c024e1c780c59e7f6c8efc9e59c4c14c0ecc1c204eb98933715c180ff",
+    "brag.jpg": "71044c64d4ee7dd759fdf4cb6625b0927c17c6f6f6d4662a5a06732abbc02054",
+    "builder.png": "39ade6248600bada91100173d48ae4a5ed6dfd9c38156910afc74883b9b90ac0",
+    "flood.png": "ce93b10ebd9b021026eb9916468a574ec8a4db54d1edf4dc52b7abc5a1876404",
+    "journey.png": "f42cb43f28302fab37dcdaa39757c7897cb06f8128a866a461068eefb6f4be6d",
+    "shop-detail.png": "9e8a2bda782227fa56b7c86076e1d71c161a077353094f979aa20b4bdbba8b98",
+    "shop.png": "83609fc2595c3af86533e4e3c70fde7665f7b36e897e6bcdcc5a1302d788bcfb",
+    "terrain.png": "8ef772bc7e7d42dea66237d248d3dace513fbade09576de2022e6ec289dd54c9",
+    "valley.png": "f4ef9aff62b4813e3b0f1d8d844a9c08b892883baf7dc551a7c7076e20f27804"
+  }
+}

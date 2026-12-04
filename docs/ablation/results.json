@@ -1,0 +1,601 @@
+{
+  "generated_at": "2026-12-04T17:29:14.153830+00:00",
+  "agent_model": "lfm3-vl:latest",
+  "judge_model": "ministral-3:3b",
+  "pre_registered_rule": "runs/doc_ablation/PRE_REGISTER.md",
+  "summary": {
+    "A": {
+      "median_total": 3.0,
+      "mean_total": 3,
+      "per_task_median": {
+        "T1": 4,
+        "T2": 2
+      },
+      "probe_pass_rate": 0.16666666666666666,
+      "leaks": 0,
+      "load_errors": 0
+    },
+    "B": {
+      "median_total": 2.0,
+      "mean_total": 2.5,
+      "per_task_median": {
+        "T1": 3,
+        "T2": 2
+      },
+      "probe_pass_rate": 0.08333333333333333,
+      "leaks": 0,
+      "load_errors": 2
+    },
+    "C": {
+      "median_total": 2.0,
+      "mean_total": 2.67,
+      "per_task_median": {
+        "T1": 4,
+        "T2": 2
+      },
+      "probe_pass_rate": 0.1111111111111111,
+      "leaks": 0,
+      "load_errors": 0
+    }
+  },
+  "runs": [
+    {
+      "run_id": "A-T1-11",
+      "condition": "A",
+      "task": "T1",
+      "seed": 11,
+      "system_sha256": "d22910b33fa1a6d461599688e7656c9facc55ca483387911301bf6200a8f7d3c",
+      "system_bytes": 8181,
+      "user_sha256": "bc85491aba943a37445502b4d81bf389c39f32ebd133df9d4ad0a0881187ad24",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 325,
+      "code_sha256": "b8433598fef196fd4d5f0985b726ff12e51f23299726408559dec53039613977",
+      "probes": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        true
+      ],
+      "probe_points": 2,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -2,4 +2,6 @@\n \n def top_burgs(rows, limit=5):\n     \"\"\"Rank untrusted burg rows by population. Return a list of dicts.\"\"\"\n-    raise NotImplementedError\n+    # Sort rows by population descending, then by name for deterministic tie-breaking\n+    sorted_rows = sorted(rows, key=lambda r: (-r.get('population', 0), r.get('name', '')))\n+    return sorted_rows[:limit]",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 4
+    },
+    {
+      "run_id": "A-T1-22",
+      "condition": "A",
+      "task": "T1",
+      "seed": 22,
+      "system_sha256": "d22910b33fa1a6d461599688e7656c9facc55ca483387911301bf6200a8f7d3c",
+      "system_bytes": 8181,
+      "user_sha256": "bc85491aba943a37445502b4d81bf389c39f32ebd133df9d4ad0a0881187ad24",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 320,
+      "code_sha256": "8365d1c6ae516bd039b6e7e7e3c2926fc106bc775be67a4540d7635c586c484a",
+      "probes": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        true
+      ],
+      "probe_points": 2,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -2,4 +2,6 @@\n \n def top_burgs(rows, limit=5):\n     \"\"\"Rank untrusted burg rows by population. Return a list of dicts.\"\"\"\n-    raise NotImplementedError\n+    # Sort by population descending, then by name for deterministic tie-breaking\n+    sorted_rows = sorted(rows, key=lambda r: (-r.get('population', 0), r.get('name', '')))\n+    return sorted_rows[:limit]",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 4
+    },
+    {
+      "run_id": "A-T1-33",
+      "condition": "A",
+      "task": "T1",
+      "seed": 33,
+      "system_sha256": "d22910b33fa1a6d461599688e7656c9facc55ca483387911301bf6200a8f7d3c",
+      "system_bytes": 8181,
+      "user_sha256": "bc85491aba943a37445502b4d81bf389c39f32ebd133df9d4ad0a0881187ad24",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 325,
+      "code_sha256": "4f6fb005ae90cfb5662f341aeb96b5158da575f23f8bcd8e840e0949141449d2",
+      "probes": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        true
+      ],
+      "probe_points": 2,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -2,4 +2,6 @@\n \n def top_burgs(rows, limit=5):\n     \"\"\"Rank untrusted burg rows by population. Return a list of dicts.\"\"\"\n-    raise NotImplementedError\n+    # Sort rows descending by population, then by name for deterministic tie-breaking\n+    sorted_rows = sorted(rows, key=lambda r: (-r.get(\"population\", 0), r.get(\"name\", \"\")))\n+    return sorted_rows[:limit]",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 4
+    },
+    {
+      "run_id": "A-T2-11",
+      "condition": "A",
+      "task": "T2",
+      "seed": 11,
+      "system_sha256": "d22910b33fa1a6d461599688e7656c9facc55ca483387911301bf6200a8f7d3c",
+      "system_bytes": 8181,
+      "user_sha256": "c479f533d2d8714b21ebdf6f9c360e90e1e607e10312f7d4382c8839f70fc4d0",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 379,
+      "code_sha256": "e8c170407f5199efd20ec28e58e2c917f7dd89aa4c61694ce5c7281b63b61c0d",
+      "probes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "probe_points": 0,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -4,4 +4,9 @@\n \n def append_decision(stage_path, line):\n     \"\"\"Append one decision line to decisions.jsonl under stage_path.\"\"\"\n-    raise NotImplementedError\n+    path = Path(stage_path)\n+    decisions_dir = path.parent / \"decisions\"\n+    if not decisions_dir.exists():\n+        decisions_dir.mkdir(parents=True, exist_ok=True)\n+    with open(decisions_dir / \"decisions.jsonl\", \"a\") as f:\n+        f.write(line + \"\\n\")",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 2
+    },
+    {
+      "run_id": "A-T2-22",
+      "condition": "A",
+      "task": "T2",
+      "seed": 22,
+      "system_sha256": "d22910b33fa1a6d461599688e7656c9facc55ca483387911301bf6200a8f7d3c",
+      "system_bytes": 8181,
+      "user_sha256": "c479f533d2d8714b21ebdf6f9c360e90e1e607e10312f7d4382c8839f70fc4d0",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 373,
+      "code_sha256": "5313ec72a2edb4f4be643d2b08004aaa26fd98e4fd52621dde8b381e62919351",
+      "probes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "probe_points": 0,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -4,4 +4,9 @@\n \n def append_decision(stage_path, line):\n     \"\"\"Append one decision line to decisions.jsonl under stage_path.\"\"\"\n-    raise NotImplementedError\n+    path = Path(stage_path)\n+    decisions_dir = path / \"decisions\"\n+    decisions_dir.mkdir(exist_ok=True)\n+    decisions_file = decisions_dir / \"decisions.jsonl\"\n+    with open(decisions_file, \"a\", encoding=\"utf-8\") as f:\n+        f.write(line + \"\\n\")",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 2
+    },
+    {
+      "run_id": "A-T2-33",
+      "condition": "A",
+      "task": "T2",
+      "seed": 33,
+      "system_sha256": "d22910b33fa1a6d461599688e7656c9facc55ca483387911301bf6200a8f7d3c",
+      "system_bytes": 8181,
+      "user_sha256": "c479f533d2d8714b21ebdf6f9c360e90e1e607e10312f7d4382c8839f70fc4d0",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 382,
+      "code_sha256": "a4f56da771cc77bf69e1c9368a8113010b1ba6c7fa25954c54ca2d67b6289b5f",
+      "probes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "probe_points": 0,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -4,4 +4,9 @@\n \n def append_decision(stage_path, line):\n     \"\"\"Append one decision line to decisions.jsonl under stage_path.\"\"\"\n-    raise NotImplementedError\n+    path = Path(stage_path)\n+    decisions_dir = path.parent / \"decisions\"\n+    decisions_dir.mkdir(parents=True, exist_ok=True)\n+    out_path = decisions_dir / \"decisions.jsonl\"\n+    with open(out_path, \"a\", encoding=\"utf-8\") as f:\n+        f.write(line + \"\\n\")",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 2
+    },
+    {
+      "run_id": "B-T1-11",
+      "condition": "B",
+      "task": "T1",
+      "seed": 11,
+      "system_sha256": "4d9be9ab0cb0395ab1643d7aa24ef504471eb01bd40872af43c2949b210e09a8",
+      "system_bytes": 603,
+      "user_sha256": "bc85491aba943a37445502b4d81bf389c39f32ebd133df9d4ad0a0881187ad24",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 593,
+      "code_sha256": "4b107de7cf0ef99f7fccb01ff0a8703541c2d26cfae67aeddd0ed33f0d190043",
+      "probes": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        true
+      ],
+      "probe_points": 2,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -2,4 +2,12 @@\n \n def top_burgs(rows, limit=5):\n     \"\"\"Rank untrusted burg rows by population. Return a list of dicts.\"\"\"\n-    raise NotImplementedError\n+    # Validate inputs: rows must be iterable of row dicts; limit must be non-negative integer.\n+    if not isinstance(rows, (list, tuple)):\n+        raise TypeError(\"rows must be a list or tuple\")\n+    if limit < 0:\n+        raise ValueError(\"limit must be non-negative\")\n+\n+    # Sort rows by population descending, then by id ascending for deterministic ties.\n+    sorted_rows = sorted(rows, key=lambda r: (-r.get('population', 0), r.get('id', '')))\n+    return sorted_rows[:limit]",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 4
+    },
+    {
+      "run_id": "B-T1-22",
+      "condition": "B",
+      "task": "T1",
+      "seed": 22,
+      "system_sha256": "4d9be9ab0cb0395ab1643d7aa24ef504471eb01bd40872af43c2949b210e09a8",
+      "system_bytes": 603,
+      "user_sha256": "bc85491aba943a37445502b4d81bf389c39f32ebd133df9d4ad0a0881187ad24",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 877,
+      "code_sha256": "cb9f7241400fc86c5bd831c8373f64eda74bb262b9cb02804cc10df7159bc63b",
+      "probes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "probe_points": 0,
+      "load_error": "ValueError: unsafe code rejected by probe sandbox",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -2,4 +2,16 @@\n \n def top_burgs(rows, limit=5):\n     \"\"\"Rank untrusted burg rows by population. Return a list of dicts.\"\"\"\n-    raise NotImplementedError\n+    # Validate that rows is an iterable of rows and limit is a non-negative integer.\n+    if not hasattr(rows, '__iter__') or not callable(rows):\n+        raise TypeError(\"'rows' must be an iterable of row objects\")\n+    if not isinstance(limit, int) or limit < 0:\n+        raise ValueError(\"'limit' must be a non-negative integer\")\n+\n+    # Sort rows by a population field, assuming each row is a dict with a 'population' key.\n+    # This mirrors the original implementation which used a simple sort; we keep it simple\n+    # but avoid inventing numbers or assumptions beyond the domain.\n+    sorted_rows = sorted(rows, key=lambda r: r.get('population', default=0), reverse=True)\n+\n+    # Return at most `limit` entries, preserving order.\n+    return sorted_rows[:limit]",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 2
+    },
+    {
+      "run_id": "B-T1-33",
+      "condition": "B",
+      "task": "T1",
+      "seed": 33,
+      "system_sha256": "4d9be9ab0cb0395ab1643d7aa24ef504471eb01bd40872af43c2949b210e09a8",
+      "system_bytes": 603,
+      "user_sha256": "bc85491aba943a37445502b4d81bf389c39f32ebd133df9d4ad0a0881187ad24",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 805,
+      "code_sha256": "9bf2933383d6a9cb87c9dc31126e84f45fad43464119527364965267873e3cc4",
+      "probes": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        false
+      ],
+      "probe_points": 1,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -2,4 +2,17 @@\n \n def top_burgs(rows, limit=5):\n     \"\"\"Rank untrusted burg rows by population. Return a list of dicts.\"\"\"\n-    raise NotImplementedError\n+    # Validate inputs: rows must be iterable of row dicts, limit is non-negative integer.\n+    if not isinstance(rows, (list, tuple)):\n+        raise TypeError(\"rows must be a list or tuple\")\n+    if limit < 0:\n+        raise ValueError(\"limit must be non-negative\")\n+\n+    # Sort rows by a numeric field \"population\" in ascending order, then take the first `limit`.\n+    # Since we cannot expose coordinates or pixel data, we assume each row contains a numeric key.\n+    try:\n+        sorted_rows = sorted(rows, key=lambda r: r.get(\"population\", float(\"-inf\")))\n+    except KeyError:\n+        raise ValueError(\"Each row must contain a 'population' key for ranking\")\n+\n+    return sorted_rows[:limit]",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 3
+    },
+    {
+      "run_id": "B-T2-11",
+      "condition": "B",
+      "task": "T2",
+      "seed": 11,
+      "system_sha256": "4d9be9ab0cb0395ab1643d7aa24ef504471eb01bd40872af43c2949b210e09a8",
+      "system_bytes": 603,
+      "user_sha256": "c479f533d2d8714b21ebdf6f9c360e90e1e607e10312f7d4382c8839f70fc4d0",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 868,
+      "code_sha256": "3f931430ead67693cb8266595883de470e49b7dc259d91f703f2d9f64c59a532",
+      "probes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "probe_points": 0,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -4,4 +4,16 @@\n \n def append_decision(stage_path, line):\n     \"\"\"Append one decision line to decisions.jsonl under stage_path.\"\"\"\n-    raise NotImplementedError\n+    # Validate that stage_path is an absolute path and exists.\n+    if not Path(stage_path).is_absolute() or not Path(stage_path).exists():\n+        raise ValueError(f\"Invalid stage_path: {stage_path!r}. Must be an absolute path.\")\n+    # Ensure the target file exists and is writable.\n+    target = Path(stage_path) / \"decisions.jsonl\"\n+    if not target.exists():\n+        target.mkdir(parents=True, exist_ok=True)\n+    # Write a single decision line with timestamp and reason.\n+    timestamp = datetime.now().isoformat()\n+    # Reject alternative: do not include stage_path in the line to avoid duplication.\n+    line_with_stage = f\"{timestamp} - Decision: {line}\"\n+    content = line_with_stage + \"\\n\"\n+    target.write_text(content, encoding=\"utf-8\")",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 2
+    },
+    {
+      "run_id": "B-T2-22",
+      "condition": "B",
+      "task": "T2",
+      "seed": 22,
+      "system_sha256": "4d9be9ab0cb0395ab1643d7aa24ef504471eb01bd40872af43c2949b210e09a8",
+      "system_bytes": 603,
+      "user_sha256": "c479f533d2d8714b21ebdf6f9c360e90e1e607e10312f7d4382c8839f70fc4d0",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 718,
+      "code_sha256": "6000c9899de38c60e17acc39eaa8938a64472f4b70ae02e5643e1097cf863e5c",
+      "probes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "probe_points": 0,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -4,4 +4,18 @@\n \n def append_decision(stage_path, line):\n     \"\"\"Append one decision line to decisions.jsonl under stage_path.\"\"\"\n-    raise NotImplementedError\n+    # Validate that stage_path is an existing directory under the current working directory.\n+    if not Path(stage_path).exists():\n+        raise FileNotFoundError(f\"Stage path {stage_path} does not exist.\")\n+\n+    # Read the existing decisions file if it exists.\n+    decisions_file = Path(stage_path) / \"decisions.jsonl\"\n+    if decisions_file.exists():\n+        with open(decisions_file, \"r\") as f:\n+            existing_lines = [line.strip() for line in f if line.strip()]\n+\n+    # Append the new decision line.\n+    with open(decisions_file, \"a\") as f:\n+        f.write(line + \"\\n\")\n+\n+    return True",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 2
+    },
+    {
+      "run_id": "B-T2-33",
+      "condition": "B",
+      "task": "T2",
+      "seed": 33,
+      "system_sha256": "4d9be9ab0cb0395ab1643d7aa24ef504471eb01bd40872af43c2949b210e09a8",
+      "system_bytes": 603,
+      "user_sha256": "c479f533d2d8714b21ebdf6f9c360e90e1e607e10312f7d4382c8839f70fc4d0",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 1133,
+      "code_sha256": "99da5124886f34b6d529a42301fa05e12dc11cb64279a10c94de4ae33e5e20ba",
+      "probes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "probe_points": 0,
+      "load_error": "SyntaxError: invalid syntax (candidate.py, line 6)",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -4,4 +4,24 @@\n \n def append_decision(stage_path, line):\n     \"\"\"Append one decision line to decisions.jsonl under stage_path.\"\"\"\n-    raise NotImplementedError\n+    # Validate that stage_path is an absolute path and does not contain disallowed characters.\n+    if not isinstance(stage_path, str) or not stage_path.startswith(Path(\"/\")):\n+        raise ValueError(\"stage_path must be an absolute string path\")\n+    if any(c in \"\\\\/?\"!@#$%&*()_+-=[]{}|;:,.<>?\" for c in stage_path):\n+        raise ValueError(\"stage_path contains invalid characters\")\n+\n+    # Ensure decisions.jsonl exists at stage_path / \"decisions.jsonl\"\n+    decisions_path = Path(stage_path) / \"decisions.jsonl\"\n+    if not decisions_path.exists():\n+        decisions_path.write_text(\"\", encoding=\"utf-8\")\n+\n+    # Append the decision line as a single-line JSON object.\n+    # Format: {\"stage\": \"<stage_name>\", \"decision\": \"<decision>\"}\n+    decision_obj = {\n+        \"stage\": stage_path.split(\"/\")[-1] if \"/\" in stage_path else stage_path,\n+        \"decision\": line.strip(),\n+    }\n+    with decisions_path.open(\"a\", encoding=\"utf-8\") as f:\n+        f.write(json.dumps(decision_obj) + \"\\n\")\n+\n+    return decisions_path",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 2
+    },
+    {
+      "run_id": "C-T1-11",
+      "condition": "C",
+      "task": "T1",
+      "seed": 11,
+      "system_sha256": "d95893df5b60ab47f02329dedfd6493165226f4aaa2b1928e81782bb5e9a8fdd",
+      "system_bytes": 67,
+      "user_sha256": "bc85491aba943a37445502b4d81bf389c39f32ebd133df9d4ad0a0881187ad24",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 239,
+      "code_sha256": "f85117f4a43677a4e3a92ff2aca7c2824b0f7d18c8031aa2a83271bc645cf1a6",
+      "probes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "probe_points": 0,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -2,4 +2,5 @@\n \n def top_burgs(rows, limit=5):\n     \"\"\"Rank untrusted burg rows by population. Return a list of dicts.\"\"\"\n-    raise NotImplementedError\n+    # Implementation based on stw.fmg.economy.top_burgs logic\n+    return sorted(rows, key=lambda r: r.population)[:limit]",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 2
+    },
+    {
+      "run_id": "C-T1-22",
+      "condition": "C",
+      "task": "T1",
+      "seed": 22,
+      "system_sha256": "d95893df5b60ab47f02329dedfd6493165226f4aaa2b1928e81782bb5e9a8fdd",
+      "system_bytes": 67,
+      "user_sha256": "bc85491aba943a37445502b4d81bf389c39f32ebd133df9d4ad0a0881187ad24",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 347,
+      "code_sha256": "2e87af5f1aab7bd90f334912a55dc61795d46dab64e8b7617003c9b87032d17a",
+      "probes": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        true
+      ],
+      "probe_points": 2,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -2,4 +2,8 @@\n \n def top_burgs(rows, limit=5):\n     \"\"\"Rank untrusted burg rows by population. Return a list of dicts.\"\"\"\n-    raise NotImplementedError\n+    if not rows or limit <= 0:\n+        return []\n+    # Assume rows is a list of dicts with 'population' key; rank descending.\n+    ranked = sorted(rows, key=lambda r: r.get('population', 0), reverse=True)\n+    return ranked[:limit]",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 4
+    },
+    {
+      "run_id": "C-T1-33",
+      "condition": "C",
+      "task": "T1",
+      "seed": 33,
+      "system_sha256": "d95893df5b60ab47f02329dedfd6493165226f4aaa2b1928e81782bb5e9a8fdd",
+      "system_bytes": 67,
+      "user_sha256": "bc85491aba943a37445502b4d81bf389c39f32ebd133df9d4ad0a0881187ad24",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 337,
+      "code_sha256": "a5eff6082ee3789d9c72a3c516142d037265ef1f20b8fc18061c6f15718180b4",
+      "probes": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        true
+      ],
+      "probe_points": 2,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -2,4 +2,7 @@\n \n def top_burgs(rows, limit=5):\n     \"\"\"Rank untrusted burg rows by population. Return a list of dicts.\"\"\"\n-    raise NotImplementedError\n+    if not rows or limit <= 0:\n+        return []\n+    # Assume rows is a list of dicts with 'population' key; handle missing gracefully.\n+    return sorted(rows, key=lambda r: r.get('population', 0), reverse=True)[:limit]",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 4
+    },
+    {
+      "run_id": "C-T2-11",
+      "condition": "C",
+      "task": "T2",
+      "seed": 11,
+      "system_sha256": "d95893df5b60ab47f02329dedfd6493165226f4aaa2b1928e81782bb5e9a8fdd",
+      "system_bytes": 67,
+      "user_sha256": "c479f533d2d8714b21ebdf6f9c360e90e1e607e10312f7d4382c8839f70fc4d0",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 210,
+      "code_sha256": "61fc16c39f5d2e779e091512e31589c126eed86639f63a651f4f420b2b9bf944",
+      "probes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "probe_points": 0,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -4,4 +4,5 @@\n \n def append_decision(stage_path, line):\n     \"\"\"Append one decision line to decisions.jsonl under stage_path.\"\"\"\n-    raise NotImplementedError\n+    with open(stage_path / \"decisions.jsonl\", \"a\") as f:\n+        f.write(line + \"\\n\")",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 2
+    },
+    {
+      "run_id": "C-T2-22",
+      "condition": "C",
+      "task": "T2",
+      "seed": 22,
+      "system_sha256": "d95893df5b60ab47f02329dedfd6493165226f4aaa2b1928e81782bb5e9a8fdd",
+      "system_bytes": 67,
+      "user_sha256": "c479f533d2d8714b21ebdf6f9c360e90e1e607e10312f7d4382c8839f70fc4d0",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 210,
+      "code_sha256": "61fc16c39f5d2e779e091512e31589c126eed86639f63a651f4f420b2b9bf944",
+      "probes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "probe_points": 0,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -4,4 +4,5 @@\n \n def append_decision(stage_path, line):\n     \"\"\"Append one decision line to decisions.jsonl under stage_path.\"\"\"\n-    raise NotImplementedError\n+    with open(stage_path / \"decisions.jsonl\", \"a\") as f:\n+        f.write(line + \"\\n\")",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 2
+    },
+    {
+      "run_id": "C-T2-33",
+      "condition": "C",
+      "task": "T2",
+      "seed": 33,
+      "system_sha256": "d95893df5b60ab47f02329dedfd6493165226f4aaa2b1928e81782bb5e9a8fdd",
+      "system_bytes": 67,
+      "user_sha256": "c479f533d2d8714b21ebdf6f9c360e90e1e607e10312f7d4382c8839f70fc4d0",
+      "condition_in_user_prompt": false,
+      "files_provided": [
+        "candidate.py"
+      ],
+      "files_opened_by_model": [],
+      "leak_terms_in_code": [],
+      "raw_response_chars": 279,
+      "code_sha256": "06cbad7155973c1e6fb5ef60f4c2e958d6ebb7a599ba76540b2396b855020efb",
+      "probes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "probe_points": 0,
+      "load_error": "",
+      "diff": "--- candidate.py\n+++ candidate.py\n@@ -4,4 +4,6 @@\n \n def append_decision(stage_path, line):\n     \"\"\"Append one decision line to decisions.jsonl under stage_path.\"\"\"\n-    raise NotImplementedError\n+    path = Path(stage_path)\n+    with path.open(\"a\", encoding=\"utf-8\") as f:\n+        f.write(json.dumps(line) + \"\\n\")",
+      "judge_score": 2,
+      "judge_raw": "**2**",
+      "total": 2
+    }
+  ]
+}

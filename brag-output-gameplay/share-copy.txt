@@ -1,0 +1,3 @@
+Waylore in action: describe a world, collect medicine, walk toward the healer, and inspect how a storm changes the roads. Current work-in-progress gameplay, with generation waiting shortened.
+
+Music: Sascha Ende, ende.app (CC BY 4.0).

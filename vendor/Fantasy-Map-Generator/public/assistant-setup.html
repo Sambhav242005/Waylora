@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Connect local model to Azgaar Assistant</title>
+<style>body{font:15px system-ui,sans-serif;max-width:640px;margin:40px auto;color:#222}
+input{padding:6px;width:100%;box-sizing:border-box}button{padding:8px 14px;cursor:pointer}label{display:block;margin:12px 0 4px}</style>
+</head><body>
+<h1>Azgaar Assistant — local model</h1>
+<p>Sets the browser's Assistant connection to Ollama, then opens the map. Runs entirely on this machine.</p>
+<label>Model (must support function calling)</label><input id="model" value="lfm3-vl:latest">
+<label>Ollama OpenAI-compatible URL</label><input id="url" value="http://localhost:11434/v1">
+<p><button id="go">Connect and open map</button></p>
+<pre id="status"></pre>
+<script>
+document.getElementById('go').onclick = () => {
+  const model = document.getElementById('model').value.trim() || 'lfm3-vl:latest';
+  const url = document.getElementById('url').value.trim() || 'http://localhost:11434/v1';
+  localStorage.setItem('fmg-ai-chat-provider', 'local');
+  localStorage.setItem('fmg-ai-model-local', model);
+  localStorage.setItem('fmg-ai-local-url', url);
+  localStorage.setItem('fmg-assistant-connected', '1');
+  document.getElementById('status').textContent = 'Connected: ' + model + ' → ' + url;
+  const base = location.origin + '/Fantasy-Map-Generator/';
+  location.href = base + '?maplink=' + encodeURIComponent(base + 'worlds/fmg_sample.map');
+};
+</script></body></html>

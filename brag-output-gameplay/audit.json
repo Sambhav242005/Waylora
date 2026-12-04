@@ -1,0 +1,91 @@
+{
+  "source": "Actual current World builder browser recordings, isolated incognito session",
+  "seed": 31821,
+  "requested_change": "Upgrade pacing, add GSAP pan/zoom camera focus, callout pills, crossfade transitions, and recap outro",
+  "duration_seconds": 40.0,
+  "parameters": {
+    "fps": 30,
+    "width": 1920,
+    "height": 1080,
+    "music_gain": 0.28,
+    "creative_values": "defaults"
+  },
+  "decisions": [
+    {
+      "reason": "Keep recorded pickup, movement, weather advance and drainage at real time",
+      "alternatives_rejected": [
+        "Animated screenshots as gameplay",
+        "Fabricated state changes"
+      ]
+    },
+    {
+      "reason": "Shorten generation waiting, with explicit on-screen label",
+      "alternatives_rejected": [
+        "Unlabeled speed claim",
+        "Over two minutes of idle waiting"
+      ]
+    },
+    {
+      "reason": "Keep source launch film and produce separate expanded walkthrough",
+      "alternatives_rejected": [
+        "Overwrite original video"
+      ]
+    }
+  ],
+  "observations": [
+    "Medicine collected and destination updated",
+    "Character moved and world clock advanced from hour 0 to hour 2",
+    "Storm experiment advanced world to hour 8 with 55 flooded road tiles; principal crossing remained open",
+    "Drainage overlay responded to pointer movement",
+    "Generation completed successfully; separate feature demonstration, not the same world as courier footage"
+  ],
+  "validation": {
+    "hyperframes_ok": true,
+    "contrast_checked": 16,
+    "contrast_passed": 16,
+    "media": {
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 1920,
+          "height": 1080,
+          "r_frame_rate": "30/1",
+          "duration": "40.000000",
+          "nb_frames": "1200"
+        },
+        {
+          "codec_name": "aac",
+          "r_frame_rate": "0/0",
+          "duration": "40.000000",
+          "nb_frames": "1876"
+        }
+      ],
+      "format": {
+        "duration": "40.000000",
+        "size": "17701697"
+      }
+    },
+    "decoded_frames_reviewed": [
+      "pickup-result.png",
+      "weather-result.png",
+      "drainage-result.png"
+    ],
+    "poster": "Storm & flooded-road frame at 30.0s replaces frame zero; 1200 frames and 40.0s preserved"
+  },
+  "source_hashes": {
+    "drainage-raw.mp4": "0a7fb9e9dd65b1e8a919b85f25b17ea95cf8b5f8a02d269625732729cb345f5f",
+    "drainage.mp4": "af428216d7a971eb4442198e4e65e6445e0389c1983c851129d3029d4687703f",
+    "generate-edit.mp4": "8629413bcf67815071d1ab650b7a3269b10851e956302a8e21f7a94343dc8c92",
+    "generation-raw.mp4": "444a23d951be75e8a95599cc394243cce136f04f4bc067aac3ec739afb546c1e",
+    "pickup-raw.mp4": "3df247ea31504f34c1a3c76ba1d3862d176cfc32fcb451366dd910691c9977b6",
+    "pickup.mp4": "c62608640fa8d1f5a671ab932538dd444416ba5cc691ca3a3b42fb946c521ca4",
+    "storm-raw.mp4": "f467c7a4e42a1ee2c847308a7e904f7aec4de104def5b70e9361491eb5197df4",
+    "storm.mp4": "10712d908598ab186d10b8e4135bd48bd3b695710fef4c0b51de1a3950d4710c",
+    "walk-raw.mp4": "5444f24ae52b7a54f1e2d0f8be2125b2c267629557cb3ab19c98a053cfbe8b0b",
+    "walk.mp4": "7fbcc046dc292facba816b74a4ca487d2ca45a777eecbb67d940bbf9d161fb9a"
+  },
+  "output_hashes": {
+    "brag-gameplay.mp4": "4b0dfed15a6c82978f24d50b000caab106aeef7d10d684b23168cf58b3f3841a",
+    "brag.jpg": "69043a8b114fc502e33673b71535a1123639ea271626bd057d16af9c8321a310"
+  }
+}

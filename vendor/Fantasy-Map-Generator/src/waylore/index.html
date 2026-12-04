@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#182622">
+    <link rel="icon" href="../images/icons/favicon-32x32.png">
+    <title>Waylore · World builder</title>
+    <link rel="stylesheet" href="./style.css">
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="identity">
+        <span class="emblem" aria-hidden="true"></span>
+        <div><span class="brand">Waylore</span><span class="product">World builder</span></div>
+      </div>
+      <div class="views" aria-label="View">
+        <button id="explore" type="button" aria-pressed="true">Explore</button>
+        <button id="overview" type="button">Whole world</button>
+        <button id="god" type="button" aria-pressed="false" disabled>God mode</button>
+        <button id="atlas" type="button" aria-pressed="false">Azgaar map</button>
+      </div>
+      <button id="save" class="secondary" type="button" title="Save the country map. Weather and story progress auto-save locally and have their own export." disabled>Save .map</button>
+    </header>
+    <main>
+      <aside class="workbench">
+        <section class="exploration-panel">
+          <h1>Explore the living world</h1>
+          <p>Zoom from the whole island to forest paths. Weather and water keep changing as you explore.</p>
+          <label for="world-speed">World clock</label>
+          <select id="world-speed">
+            <option value="8">Running · 1 hour / 8 seconds</option>
+            <option value="3">Fast · 1 hour / 3 seconds</option>
+            <option value="0">Paused</option>
+          </select>
+          <button id="quest-toggle" class="secondary" type="button" aria-pressed="false">Optional side quest · off</button>
+        </section>
+        <details class="builder-panel"><summary>Generate another world</summary>
+        <form id="design">
+          <h1>Generate a world</h1>
+          <label for="description">World description</label>
+          <textarea id="description" name="description" rows="5" maxlength="1800" placeholder="A forested coast with rainy highlands and a river down to the sea…" required></textarea>
+          <div class="examples" aria-label="Example descriptions">
+            <button type="button" data-example="coast">Wooded coast</button>
+            <button type="button" data-example="islands">Rainy islands</button>
+          </div>
+          <label for="seed">Seed</label>
+          <div class="seed-row">
+            <input id="seed" name="seed" type="number" min="0" max="999999999" step="1" value="31821" required>
+            <button id="roll" class="secondary" type="button" aria-label="Choose a random seed">Randomize</button>
+          </div>
+          <button id="generate" class="primary" type="submit">Generate with local AI</button>
+          <p id="status" role="status" aria-live="polite"></p>
+        </form>
+        </details>
+        <section id="recipe" class="recipe" aria-labelledby="world-name" hidden>
+          <h2 id="world-name"></h2>
+          <p id="reason"></p>
+          <dl>
+            <div><dt>Azgaar template</dt><dd id="template"></dd></div>
+            <div><dt>Relief score</dt><dd id="relief"></dd></div>
+            <div><dt>Precipitation setting</dt><dd id="precipitation"></dd></div>
+          </dl>
+          <label for="visit-biome">Explore a biome</label>
+          <select id="visit-biome" disabled><option value="">Choose a region</option></select>
+          <button id="visit-valley" class="secondary valley-button" type="button" hidden>Visit river valley</button>
+        </section>
+        <section id="player-journey" class="recipe" aria-labelledby="journey-heading" hidden>
+          <h2 id="journey-heading">Your journey</h2>
+          <p id="journey-objective"></p>
+          <p id="journey-inventory"></p>
+          <p id="journey-deadline"></p>
+          <div class="simulation-actions">
+            <button id="journey-interact" class="primary" type="button">Enter shop · E</button>
+            <button id="journey-route" class="secondary" type="button">Show safe road</button>
+            <button id="journey-rest" class="secondary" type="button">Rest 1 hour</button>
+          </div>
+          <p id="journey-message" role="status" aria-live="polite"></p>
+        </section>
+        <section id="living-world" class="recipe" aria-labelledby="weather-heading" hidden>
+          <h2 id="weather-heading">Weather &amp; water</h2>
+          <p id="simulation-summary" aria-live="polite"></p>
+          <label class="god-only" for="weather-mode">Weather for the next turn</label>
+          <select class="god-only" id="weather-mode">
+            <option value="seasonal">Seasonal weather</option>
+            <option value="dry">Dry spell experiment</option>
+            <option value="storm">Upstream storm experiment</option>
+          </select>
+          <div class="simulation-actions god-only">
+            <button id="advance-hour" class="secondary" type="button">Advance 1 hour</button>
+            <button id="advance-six" class="secondary" type="button">Advance 6 hours</button>
+            <button id="visit-flood" class="secondary" type="button" disabled>Inspect floodwater</button>
+          </div>
+          <p class="god-only" id="water-budget"></p>
+          <p id="simulation-status" role="status" aria-live="polite"></p>
+          <h2>World journal</h2>
+          <div id="legacy-courier">
+          <p id="courier-status"></p>
+          <div class="simulation-actions">
+            <button id="courier-crossing" class="secondary" type="button">Take crossing</button>
+            <button id="courier-detour" class="secondary" type="button">Find road detour</button>
+            <button id="courier-wait" class="secondary" type="button">Wait</button>
+          </div>
+          </div>
+          <ol id="story-journal" aria-label="Story journal"></ol>
+          <button id="export-simulation" class="secondary god-only" type="button">Export simulation &amp; audit</button>
+          <p class="simulation-note god-only">Simplified game model. Water depths and travel rates use provisional defaults.</p>
+        </section>
+      </aside>
+      <section id="stage" class="stage" data-view="explore" aria-label="Generated world">
+        <canvas id="world" tabindex="0" aria-label="Top-down terrain. Move with W A S D or arrow keys."></canvas>
+        <div class="hud">
+          <div class="position">
+            <strong id="biome">Loading terrain</strong>
+            <span id="position"></span>
+            <span id="local-weather"></span>
+            <strong id="objective-hud"></strong>
+            <span id="movement-feedback" aria-live="polite"></span>
+            <span id="drainage-readout" hidden></span>
+          </div>
+          <div id="mini" class="minimap" aria-hidden="true" hidden>
+            <canvas id="mini-map" width="204" height="136"></canvas>
+            <i id="mini-cursor"></i>
+          </div>
+        </div>
+        <div id="motion" class="motion" aria-label="Movement controls" hidden>
+          <button data-key="w" type="button" aria-label="Move forward">↑</button>
+          <button data-key="a" type="button" aria-label="Move left">←</button>
+          <button data-key="s" type="button" aria-label="Move back">↓</button>
+          <button data-key="d" type="button" aria-label="Move right">→</button>
+        </div>
+        <div class="travel">
+          <span class="keyboard-hint">Move with WASD or arrow keys</span>
+          <span class="touch-hint">Use arrows to move</span>
+          <span class="god-hint">Drag to pan · Scroll to zoom</span>
+          <div>
+            <button id="drainage" type="button" aria-pressed="false" hidden>Drainage</button>
+            <button id="interact-map" type="button" hidden>Enter shop · E</button>
+            <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+            <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+            <button id="reset" type="button">On foot</button>
+            <button id="fit-world" type="button" hidden>Fit world</button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <dialog id="shop" aria-labelledby="shop-title">
+      <div class="shop-heading"><h2 id="shop-title"></h2><button id="close-shop" class="secondary" type="button" aria-label="Leave shop">Leave · Esc</button></div>
+      <canvas id="shop-scene" width="320" height="160" aria-label="Inside the shop, with shelves and a counter"></canvas>
+      <p id="shop-dialogue"></p>
+      <button id="shop-action" class="primary" type="button">Collect medicine</button>
+    </dialog>
+  </body>
+</html>

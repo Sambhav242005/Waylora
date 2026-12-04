@@ -1,0 +1,29 @@
+# Local environments and caches
+.venv/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+node_modules/
+
+# Generated world data (large, reproducible)
+runs/
+
+# Generated video build artifacts -- keep only the two final videos
+brag-output-2026-12-04-220816/
+brag-output/composition/
+brag-output/raw/
+brag-output/renders/
+brag-output/assets/
+brag-output-gameplay/composition/
+brag-output-gameplay/raw/
+brag-output-gameplay/renders/
+brag-output-gameplay/assets/
+*.webm
+*.mov
+*.tmp
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+*.swp

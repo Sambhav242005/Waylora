@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#1e302e">
+    <link rel="icon" href="data:,">
+    <title>Waylore · Continuous Story Atlas</title>
+    <link rel="stylesheet" href="./player.css">
+    <script type="module" src="./player.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><span class="rose" aria-hidden="true">✥</span> Waylore</div>
+      <span class="atlas-name">Continuous atlas</span>
+      <button id="journalToggle" aria-expanded="false">Journal</button>
+      <nav aria-label="Map scale">
+        <button data-preset="whole_road" aria-pressed="true">Whole road</button
+        ><button data-preset="ashford_house" aria-pressed="false">Ashford house</button
+        ><button data-preset="bridge_crossing" aria-pressed="false">Bridge crossing</button
+        ><button data-preset="fenstead_houses" aria-pressed="false">Fenstead houses</button
+        ><button data-preset="world" aria-pressed="false">World</button>
+      </nav>
+    </header>
+    <main>
+      <aside id="journal" aria-label="Travel journal">
+        <div class="journal-scroll">
+          <p class="eyebrow">Travel journal</p>
+          <h1 id="title">Opening the atlas…</h1>
+          <div class="rule"></div>
+
+          <section id="quest">
+            <p class="eyebrow" id="questState">Active journey</p>
+            <h2 id="questTitle">The Broken Bridge</h2>
+            <p id="objective">Loading Ashford–Fenstead corridor…</p>
+            <div class="event-group" role="group" aria-label="Story bridge state">
+              <button data-crossing="open" aria-pressed="true">Bridge open</button>
+              <button data-crossing="bridge_closed" aria-pressed="false">Bridge closed</button>
+              <button data-crossing="blocked" aria-pressed="false">Ford flooded</button>
+            </div>
+            <div id="questActions"></div>
+          </section>
+
+          <div class="section-heading">
+            <h2>Route steps</h2>
+            <span id="progress"></span>
+          </div>
+          <div id="trail" aria-label="Journey steps"></div>
+
+          <section id="bendsSection">
+            <div class="section-heading">
+              <h2>Why the road bends</h2>
+            </div>
+            <div id="bendsList"></div>
+          </section>
+
+          <section id="passage" hidden>
+            <p class="eyebrow" id="chapter"></p>
+            <blockquote id="quote"></blockquote>
+            <p id="event"></p>
+            <details id="reader">
+              <summary>Read this chapter</summary>
+              <div id="chapterText"></div>
+            </details>
+          </section>
+
+          <section id="guide">
+            <h2>Field guide</h2>
+            <form id="ask">
+              <label for="question">Ask the local AI about the road, towns, or tell it to close/repair the bridge.</label>
+              <div class="input-row">
+                <input
+                  id="question"
+                  type="text"
+                  maxlength="600"
+                  required
+                  placeholder="Why does the road bend? / Close the bridge"
+                ><button id="send" aria-label="Ask the field guide">↑</button>
+              </div>
+            </form>
+            <div id="reply" role="status"></div>
+            <button id="showLead" hidden>Find on map →</button>
+          </section>
+        </div>
+      </aside>
+
+      <section id="mapViewport" aria-label="Continuous story map">
+        <canvas id="mapCanvas"></canvas>
+        <div class="map-hud-top">
+          <div class="map-tag" id="lodTag">Countryside road</div>
+        </div>
+        <div id="mapTools">
+          <button id="plus" aria-label="Zoom in">+</button
+          ><button id="minus" aria-label="Zoom out">−</button
+          ><button id="overview" aria-label="Show whole road">⌖</button>
+        </div>
+        <div id="bendTip" hidden></div>
+        <div id="routeLegend" data-state="open">Quest road · Old Stone Bridge</div>
+        <div id="scaleBar"><span id="scaleLine"></span><span id="scaleText"></span></div>
+        <div id="mapStatus" role="status">Building continuous map…</div>
+      </section>
+    </main>
+    <footer>
+      <div class="location">
+        <span class="location-icon" aria-hidden="true">◇</span>
+        <div>
+          <span class="eyebrow" id="where">Anchored view</span>
+          <strong id="label">Whole road · Ashford ↔ Fenstead</strong>
+        </div>
+      </div>
+      <div class="settings">
+        <span id="zoom">1.0×</span>
+        <span id="coords">7751, 2445</span>
+      </div>
+      <button class="travel" id="nextStep" disabled>Next step →</button>
+    </footer>
+  </body>
+</html>

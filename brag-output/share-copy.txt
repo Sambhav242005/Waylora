@@ -1,0 +1,3 @@
+Waylore: describe a world, explore its terrain, and carry medicine through changing weather. A work-in-progress world builder powered by local AI and Azgaar.
+
+Music: Sascha Ende, ende.app (CC BY 4.0).

@@ -1,0 +1,26 @@
+[
+  {
+    "case_id": "chapter_1_road",
+    "text": "## Chapter 1: The Road to Ashford\n\nAshford was a walled market town on the River Tern. Every autumn the merchants of Greywater sailed up the coast with salt and fish, and the road between the two towns grew muddy and dangerous.\n\nThe Blackmarsh lay south of Ashford, a vast flooded fen where bandits hid among the reeds. The marsh people said the water rose whenever the old stone bridge at Fenstead cracked.",
+    "expected_places": ["Ashford", "Greywater", "Blackmarsh", "Fenstead"],
+    "expected_characters": [],
+    "expected_hazards": ["bandits", "flood"],
+    "min_events": 0
+  },
+  {
+    "case_id": "chapter_2_company",
+    "text": "## Chapter 2: The Ashen Company\n\nThe Ashen Company held the mountain pass in the north. Their captain, Rhea, wanted to tax every caravan that crossed the Spine. The River Wardens of Greywater were their enemies and had sworn to keep the roads open.\n\nFenstead was a small farming village on the edge of the marsh. Its elders kept the old bridge broken on purpose, so that the bandits could not cross quickly.",
+    "expected_places": ["Fenstead", "Greywater", "Spine"],
+    "expected_characters": ["Rhea"],
+    "expected_hazards": ["bandits"],
+    "min_events": 0
+  },
+  {
+    "case_id": "chapter_3_bridge",
+    "text": "## Chapter 3: The Broken Bridge\n\nRhea sent scouts to repair the old bridge at Fenstead. If the Ashen Company crossed the marsh, Greywater would be cut off. The River Wardens asked the villagers to hide the bridge stones before winter.\n\nLira, a young scribe of Ashford, wrote down every road and every danger so that travellers would know which path was safe.",
+    "expected_places": ["Fenstead", "Greywater", "Ashford"],
+    "expected_characters": ["Rhea", "Lira"],
+    "expected_hazards": ["marsh"],
+    "min_events": 1
+  }
+]
