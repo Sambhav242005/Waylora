@@ -3,7 +3,6 @@ import { DEFAULT_TILE_PIXELS, Explorer } from "./explorer";
 import { JOURNEY_DEFAULTS, journeyGoal, planJourney, roadPath } from "./journey";
 import { type TravelChoice, type TurnAudit, type WeatherMode, WorldSimulation } from "./simulation";
 import { SimulationSession } from "./simulation-session";
-import { WorldClock } from "./weather";
 import {
   COLUMNS,
   landColor,
@@ -15,6 +14,7 @@ import {
   type Terrain,
   terrainAudit
 } from "./terrain";
+import { WorldClock } from "./weather";
 
 interface Design {
   title: string;
@@ -212,7 +212,8 @@ function updateJourneyPanel(): void {
 function updateJourneyHud(): void {
   if (!questEnabled) {
     $("objective-hud").textContent = "Free exploration";
-    $("movement-feedback").textContent = explorer?.feedback || "Explore on foot or open Whole world to pan across the map";
+    $("movement-feedback").textContent =
+      explorer?.feedback || "Explore on foot or open Whole world to pan across the map";
     $("interact-map").hidden = true;
     return;
   }
@@ -836,8 +837,15 @@ function animate(time: number): void {
   const elapsed = Math.max(0, Math.min(0.5, (time - last) / 1000));
   const dt = Math.min(0.05, elapsed);
   last = time;
-  if (worldClock.tick(elapsed, Number($<HTMLSelectElement>("world-speed").value),
-    Boolean(simulation && !document.hidden && !busy && !simulationBusy && !saveConflict && !shop.open && !pendingWalk.length)))
+  if (
+    worldClock.tick(
+      elapsed,
+      Number($<HTMLSelectElement>("world-speed").value),
+      Boolean(
+        simulation && !document.hidden && !busy && !simulationBusy && !saveConflict && !shop.open && !pendingWalk.length
+      )
+    )
+  )
     void runSimulation(1);
   if (view !== "atlas" && explorer && canvas.clientWidth && canvas.clientHeight) {
     const paused = simulationBusy || shop.open || busy;
@@ -877,6 +885,18 @@ function animate(time: number): void {
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
+
+const intro = $("intro");
+let introClosed = false;
+function closeIntro(): void {
+  if (introClosed) return;
+  introClosed = true;
+  intro.dataset.exit = "true";
+  setTimeout(() => intro.remove(), 900);
+}
+setTimeout(closeIntro, 2800);
+intro.addEventListener("click", closeIntro);
+window.addEventListener("keydown", closeIntro, { once: true });
 
 busy = true;
 generate.disabled = true;
