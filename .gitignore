@@ -9,8 +9,9 @@ node_modules/
 # Generated world data (large, reproducible)
 runs/
 
-# Generated video build artifacts -- keep only the two final videos
-brag-output-2026-12-04-220816/
+# Generated video build artifacts. Keep the published MP4 exports.
+/brag-output-[0-9]*/**
+!/brag-output-2026-12-04-231528/Waylore-updated.mp4
 brag-output/composition/
 brag-output/raw/
 brag-output/renders/
