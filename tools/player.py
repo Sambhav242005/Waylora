@@ -10,13 +10,10 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from stw.continuous.bundle import BUNDLE_DIR, build_continuous_bundle
 from stw.core import audit
-from stw.core.schemas import WorldSpec
 from stw.fmg import economy
 from stw.fmg.generation import design_world, record_world
 from stw.llm.config import DEFAULT_MODEL, DEFAULT_OPTIONS
-from stw.story.bible import StoryBible
 
 MAP = ROOT / "vendor/Fantasy-Map-Generator/public/worlds/fmg_sample.map"
 RUN = Path(os.environ.get("WAYLORE_STORY_RUN", ROOT / "runs/novel_world"))
@@ -26,6 +23,8 @@ AUDIT = ROOT / "runs/player"
 
 def load_continuous():
     """Return the audited continuous Ashford-Fenstead bundle (building if needed)."""
+    from stw.continuous.bundle import BUNDLE_DIR, build_continuous_bundle
+
     bundle_path = BUNDLE_DIR / "world_bundle.json"
     if not bundle_path.exists():
         return build_continuous_bundle()
@@ -59,6 +58,9 @@ def bridge_quest(bible, stops, source):
 
 
 def build_atlas():
+    from stw.core.schemas import WorldSpec
+    from stw.story.bible import StoryBible
+
     source = SOURCE.read_text(encoding="utf-8-sig")
     bible = StoryBible.model_validate_json((RUN / "story_bible.json").read_bytes())
     spec = WorldSpec.model_validate_json((RUN / "world_spec.json").read_bytes())
@@ -267,6 +269,13 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["world"]:
         request = json.loads(sys.stdin.buffer.read())
         value = design_world(request.get("description"), request.get("seed"), ROOT / "runs/fmg_generation")
+    elif sys.argv[1:] == ["forecast"]:
+        from pydantic import ValidationError
+        from stw.fmg.forecast import forecast_world
+        try:
+            value = forecast_world(json.loads(sys.stdin.buffer.read()), ROOT / "runs/fmg_forecasts")
+        except (json.JSONDecodeError, ValidationError):
+            sys.exit(2)
     elif sys.argv[1:] == ["world-audit"]:
         value = record_world(json.loads(sys.stdin.buffer.read()), ROOT / "runs/fmg_generation")
     elif sys.argv[1:] == ["continuous"]:

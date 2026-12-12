@@ -9,15 +9,19 @@ export function waylorePlayer(): Plugin {
     project,
     process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python",
   );
-  let usingModel = false;
+  let foregroundBusy = false;
+  let forecasting: AbortController | undefined;
+  const routes = ["/waylore/atlas", "/waylore/guide", "/waylore/continuous", "/waylore/world",
+    "/waylore/world-audit", "/waylore/forecast"];
   const middleware: Connect.NextHandleFunction = async (req, res, next) => {
     const route = req.url?.split("?")[0];
-    if (!route || !["/waylore/atlas", "/waylore/guide", "/waylore/continuous", "/waylore/world", "/waylore/world-audit"].includes(route)) return next();
+    if (!route || !routes.includes(route)) return next();
     const op = route.slice("/waylore/".length);
     const guide = op === "guide";
     const world = op === "world";
-    const usesModel = guide || world;
-    const post = usesModel || op === "world-audit";
+    const forecast = op === "forecast";
+    const foreground = guide || world;
+    const post = foreground || forecast || op === "world-audit";
     const send = (status: number, data: string) => {
       res.writeHead(status, {
         "Content-Type": "application/json; charset=utf-8",
@@ -55,15 +59,36 @@ export function waylorePlayer(): Plugin {
       } catch {
         return fail(400, "Invalid question.");
       }
-      if (usesModel && usingModel) return fail(429, "The local model is working on another request.");
-      if (usesModel) usingModel = true;
+      if (((foreground || forecast) && foregroundBusy) || (forecast && forecasting))
+        return fail(429, "The local model is working on another request.");
+      if (foreground) {
+        foregroundBusy = true;
+        forecasting?.abort();
+      }
+      if (forecast) {
+        const controller = new AbortController();
+        forecasting = controller;
+        res.once("close", () => {
+          if (!res.writableEnded) controller.abort();
+        });
+      }
     }
     const worker = execFile(
       python,
       [resolve(project, "tools/player.py"), op],
-      { cwd: project, timeout: 135000, maxBuffer: 32 * 1024 * 1024, windowsHide: true, encoding: "utf8" },
+      {
+        cwd: project, timeout: forecast ? 18000 : 135000, signal: forecast ? forecasting?.signal : undefined,
+        maxBuffer: 32 * 1024 * 1024, windowsHide: true, encoding: "utf8",
+      },
       (error, stdout, stderr) => {
-        if (usesModel) usingModel = false;
+        if (foreground) foregroundBusy = false;
+        if (forecast) forecasting = undefined;
+        if (res.destroyed) return;
+        if (error && forecast) {
+          return error.code === 2
+            ? fail(400, "Invalid world conditions.")
+            : fail(503, "The local forecast is unavailable. Seasonal simulation continues.");
+        }
         if (error) {
           console.error("Waylore player:", stderr || error.message);
           return fail(
