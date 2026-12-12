@@ -28,6 +28,27 @@ The default view shows each tile at three times its previous width in both 3D an
 
 For example, Magic and Alchemy let you drain health from a distance. Monsters use the same matchups. Their parts matter too. Antlers increase detection range, talons increase speed, and shells grant extra health. Winning restores health and earns shards that strengthen your attacks. Losing costs up to one shard and gives you a short recovery period. Health, powers, shards and enemy wounds are saved locally per world. Patrols and short-lived effects restart when you reload.
 
+## Fusion arts
+
+Press **P** and choose **Fusion arts** to equip both powers of a technique. In **Creatures**, select a nearby enemy to see which attacks it resists and which hit harder. Close the guide with **P** or **Esc**. Press **X** at full charge or tap the art beside Dodge. Offensive arts target the closest visible foe in range. A missed opportunity costs no charge.
+
+New characters and older saves start fully charged. Recharge by landing a normal attack (+20%), hitting with Slam (+30%) or timing a dodge to avoid a strike (+25%). Every art shares one meter that saves with the world.
+
+| Pair | Art | Effect |
+| --- | --- | --- |
+| Magic + Aura | Eclipse | Break a ward and gain protection |
+| Magic + Machines | Storm Arc | Chain lightning through up to four enemies |
+| Magic + Alchemy | Venom Bloom | Drain a cluster of enemies |
+| Magic + Summoning | Starfall | Stun one enemy with a falling comet |
+| Aura + Machines | Iron Bastion | Refresh cooldowns and gain an eight-second ward |
+| Aura + Alchemy | Wellspring | Recover up to 35 HP and gain a ward |
+| Aura + Summoning | Spirit Choir | Stun up to six enemies and gain a ward |
+| Machines + Alchemy | Crucible | Drain a foe for double damage at half HP or less |
+| Machines + Summoning | Brass Swarm | Divide three drone strikes between nearby foes |
+| Alchemy + Summoning | Thorn Grove | Bind and drain up to three enemies |
+
+Use the **speaker** in the top bar to enable wind, rain, birds and combat sounds. Sound starts muted and pauses while the guide is open.
+
 ## Shrine expeditions
 
 Press **H** to pause and open the shrine guide. Choose **Track** for a colored trail and a beacon. **Walk trail** follows the path until a creature gives chase. Use WASD to take over. The trail updates as floods and disasters change the route. Tracking a shrine pauses courier guidance and leaves your quest progress intact.

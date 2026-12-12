@@ -75,8 +75,18 @@ it("sweeps from one side to the other and poses the two ranged powers differentl
   expect(actor({ hit: 1 })).not.toEqual(actor());
 });
 
+it("gathers both powers at the chest, then opens both arms and settles", () => {
+  const pose = (progress: number) => actor({ action: "fusion", color: "#69faff", secondColor: "#ffaa66", progress });
+  const gather = hands(pose(0.23));
+  const release = hands(pose(0.64));
+  expect(Math.abs(gather[0][0] - gather[1][0])).toBeLessThan(0.22);
+  expect(Math.abs(release[0][0] - release[1][0])).toBeGreaterThan(0.86);
+  expect(pose(0.64).map(p => p[6])).toEqual(expect.arrayContaining(["#69faff", "#ffaa66"]));
+  expect(pose(1)).toEqual(actor());
+});
+
 it("emits finite transforms for every animated part", () => {
-  const actions: TravellerAction[] = ["cast", "summon", "slam", "swipe", "dash"];
+  const actions: TravellerAction[] = ["cast", "summon", "slam", "swipe", "dash", "fusion"];
   for (const action of actions)
     for (let i = 0; i <= 12; i++) {
       const parts = actor({ action, progress: i / 12, time: i * 0.3, moving: 0.5 }, i);

@@ -1,6 +1,6 @@
 import { ensureEl as el } from "@/utils/node-utils";
-import { DISCIPLINES, Encounters, MELEE_RANGE, type Monster, POWER_INFO } from "./encounters";
-import { portrait } from "./figures";
+import { Encounters, MELEE_RANGE, POWER_INFO } from "./encounters";
+import { drawGlyph, openGuide } from "./field-guide";
 import type { Shrine } from "./sanctuaries";
 import { worldShrines } from "./shrine-hunt";
 import type { WorldSimulation } from "./simulation";
@@ -10,8 +10,6 @@ interface Position {
   x: number;
   z: number;
 }
-export const fieldGuide = el<HTMLDialogElement>("field-guide");
-el("guide-close").onclick = () => fieldGuide.close();
 
 function text(id: string, value: string) {
   const node = el(id);
@@ -27,6 +25,7 @@ export class Combat {
   private lastReady = -1;
   private lastSlam = -1;
   private lastDodge = -1;
+  private lastCharge = -1;
   private blocked = (i: number) => this.world.blocked(i);
 
   constructor(
@@ -51,75 +50,47 @@ export class Combat {
   }
 
   private equipped() {
-    const { powers, range } = this.encounters;
+    const { powers, fusion } = this.encounters;
     text("loadout", powers.join(" + "));
     text("shrine-count", `${this.encounters.blessings.length}/${this.encounters.shrines.length}`);
-    text(
-      "power-summary",
-      `${powers.join(" + ")} · Sweep ${MELEE_RANGE} tiles · Cast ${range} tiles · Slam ${this.encounters.slamRadius} tiles. Every three shards add damage, up to +8.`
-    );
-    for (const button of el("power-list").querySelectorAll("button")) {
-      button.setAttribute("aria-pressed", String(powers.some(p => p === button.dataset.power)));
-    }
+    text("fusion-name", fusion?.name ?? "Pair powers");
+    const button = el("fusion");
+    drawGlyph(el<HTMLCanvasElement>("fusion-glyph"), fusion);
+    button.title = fusion
+      ? `${fusion.name} (X) · ${fusion.range ? `${fusion.range} tiles` : "Self"} · ${fusion.description}`
+      : "Choose a second power to unlock a fusion art (X)";
+    button.style.setProperty("--first", POWER_INFO[powers[0]].color);
+    button.style.setProperty("--second", POWER_INFO[powers[1] ?? powers[0]].color);
+    this.lastCharge = -1;
+    this.chargeMeter();
   }
 
-  guide(player: Position) {
-    const scene = this.encounters;
-    const list = el("power-list");
-    list.replaceChildren();
-    for (const power of DISCIPLINES) {
-      const info = POWER_INFO[power];
-      const button = document.createElement("button");
-      button.dataset.power = power;
-      button.style.setProperty("--hue", info.color);
-      const label = document.createElement("strong");
-      label.textContent = power;
-      const extra = document.createElement("span");
-      extra.textContent = info.effect;
-      const beats = document.createElement("small");
-      beats.textContent = `Strong against ${info.beats} · ${info.range} tiles`;
-      extra.append(beats);
-      button.append(label, extra);
-      button.onclick = () => {
-        const active = scene.powers;
-        if (active.includes(power) && active.length === 1) return;
-        scene.equip(active.includes(power) ? active.filter(p => p !== power) : [...active.slice(-1), power]);
+  private chargeMeter() {
+    const { charge } = this.encounters;
+    if (this.lastCharge === charge) return;
+    this.lastCharge = charge;
+    const paired = !!this.encounters.fusion;
+    const button = el("fusion");
+    button.style.setProperty("--charge", paired ? `${charge}%` : "0%");
+    button.classList.toggle("charged", paired && charge === 100);
+    text("fusion-key", paired ? (charge === 100 ? "X · Ready" : `X · ${charge}%`) : "X · Fusion");
+  }
+
+  guide(player: Position, arts = false) {
+    openGuide(
+      this.encounters,
+      player,
+      () => {
         this.equipped();
         this.persist();
-      };
-      list.append(button);
-    }
-    this.equipped();
-    const creatures = el("creature-list");
-    creatures.replaceChildren();
-    const distance = (m: Monster) => Math.hypot(player.x - m.x, player.z - m.z);
-    const nearest = scene.monsters
-      .filter(m => m.hp && distance(m) <= 36)
-      .sort((a, b) => distance(a) - distance(b))
-      .slice(0, 4);
-    for (const m of nearest) {
-      const article = document.createElement("article");
-      const name = document.createElement("strong");
-      name.textContent = `${m.name} · ${m.powers.join(" + ")}`;
-      const parts = document.createElement("span");
-      const location = document.createElement("small");
-      const direction = [
-        m.z < player.z - 1 ? "north" : m.z > player.z + 1 ? "south" : "",
-        m.x < player.x - 1 ? "west" : m.x > player.x + 1 ? "east" : ""
-      ]
-        .filter(Boolean)
-        .join("-");
-      location.textContent = `${m.hp}/${m.maxHp} HP · ${Math.ceil(distance(m))} tiles ${direction} · ${m.mode}`;
-      parts.append(name, `${m.head} · ${m.mouth} · ${m.hands} · ${m.body}`, location);
-      article.append(portrait(m), parts);
-      creatures.append(article);
-    }
-    if (!nearest.length) creatures.textContent = "No creatures nearby. Follow a road out into the wilds.";
-    fieldGuide.showModal();
+      },
+      arts
+    );
   }
 
-  attack(player: Position, heading: number, slam: boolean) {
-    if (slam) this.encounters.slam(player, this.blocked);
+  attack(player: Position, heading: number, action: "attack" | "slam" | "fusion") {
+    if (action === "fusion") this.encounters.unleash(player, this.blocked);
+    else if (action === "slam") this.encounters.slam(player, this.blocked);
     else this.encounters.attack(player, this.blocked, heading);
     this.until = performance.now() + 2350;
     this.persist();
@@ -159,6 +130,7 @@ export class Combat {
       this.lastMessage = scene.message;
       this.persist();
     }
+    this.chargeMeter();
     text("health", `${scene.hp} HP`);
     const bar = el<HTMLMeterElement>("vitality");
     if (bar.value !== scene.hp) bar.value = scene.hp;
@@ -187,7 +159,14 @@ export class Combat {
     el("enemy").hidden = !target;
     if (target) {
       const r = Math.ceil(distance);
-      const detail = target.windup ? "Dodge!" : r > scene.range ? `${r} tiles · get closer` : `${target.hp} HP`;
+      const art = scene.charge === 100 ? scene.fusion : undefined;
+      const detail = target.windup
+        ? "Dodge!"
+        : r > scene.range
+          ? art && distance <= art.range
+            ? `${r} tiles · ${art.name} (X)`
+            : `${r} tiles · get closer`
+          : `${target.hp} HP`;
       text("enemy", `${target.name} · ${target.powers.join(" + ")} · ${detail}`);
     }
     el("combat-result").hidden = !scene.message || time > this.until;

@@ -19,6 +19,7 @@ import {
 import { attackEffects, warnOfStrike } from "./effects";
 import { DODGE_SECONDS, type Encounters, HURT_SECONDS, type Monster, POWER_INFO, SWING_SECONDS } from "./encounters";
 import { type Block, creature, type TravellerAction, traveller } from "./figures";
+import { fusionEffects } from "./fusion-art";
 import type { RoadStop } from "./journey";
 import type { Shrine } from "./sanctuaries";
 import { BEAST_SCALE, cameraRig, FOOT_DISTANCE, face, stride, TRAVELLER_SCALE } from "./scale";
@@ -637,23 +638,30 @@ export class Vista {
     const { x, z, heading, moving, time, encounters, dt, steps } = frame;
     const { actors, levels } = this;
     const playerY = levels[cellAt(x, z)];
-    const { familiar, cast, wave, powers, hurtTime, dodgeTime, dodgeHeading } = encounters;
-    const strike = cast ?? wave;
+    const { familiar, cast, wave, burst, powers, hurtTime, dodgeTime, dodgeHeading } = encounters;
+    const strike = cast ?? wave ?? burst;
     const dodging = dodgeTime > 0;
     const progress = dodging ? 1 - dodgeTime / DODGE_SECONDS : strike ? 1 - strike.time / strike.duration : 0;
     const action: TravellerAction | undefined = dodging
       ? "dash"
-      : wave
-        ? "slam"
-        : cast?.kind === "slash"
-          ? "swipe"
-          : cast
-            ? cast.powers.includes("Summoning")
-              ? "summon"
-              : "cast"
-            : undefined;
-    const aim = cast ? Math.atan2(cast.toX - cast.x, cast.toZ - cast.z) : heading;
-    this.facing = dodging ? dodgeHeading : face(this.facing, aim, dt * (cast ? 2 : 1));
+      : burst
+        ? "fusion"
+        : wave
+          ? "slam"
+          : cast?.kind === "slash"
+            ? "swipe"
+            : cast
+              ? cast.powers.includes("Summoning")
+                ? "summon"
+                : "cast"
+              : undefined;
+    const focus = burst?.targets[0];
+    const aim = cast
+      ? Math.atan2(cast.toX - cast.x, cast.toZ - cast.z)
+      : burst && focus && burst.art.range
+        ? Math.atan2(focus.x - burst.x, focus.z - burst.z)
+        : heading;
+    this.facing = dodging ? dodgeHeading : face(this.facing, aim, dt * (cast || burst ? 2 : 1));
     this.walk += (Number(moving) - this.walk) * (1 - Math.exp(-19 * dt));
     const box = actors.at(x, playerY, z, this.facing, TRAVELLER_SCALE);
     traveller(box, steps, "#245469", "#cb3c2e", {
@@ -661,7 +669,8 @@ export class Vista {
       moving: this.walk,
       action,
       progress,
-      color: POWER_INFO[(strike?.powers ?? powers)[0]].color,
+      color: POWER_INFO[(burst?.art.powers ?? cast?.powers ?? wave?.powers ?? powers)[0]].color,
+      secondColor: burst && POWER_INFO[burst.art.powers[1]].color,
       hit: hurtTime / HURT_SECONDS
     });
     if (moving && Math.floor(steps / Math.PI) !== Math.floor(this.lastSteps / Math.PI)) this.lastSteps = steps;
@@ -825,7 +834,8 @@ export class Vista {
         );
       }
     }
-    attackEffects(actors.at(0, 0, 0), encounters, levels);
+    if (burst) fusionEffects(actors.at(0, 0, 0), burst, levels);
+    else attackEffects(actors.at(0, 0, 0), encounters, levels);
     actors.upload();
   }
 

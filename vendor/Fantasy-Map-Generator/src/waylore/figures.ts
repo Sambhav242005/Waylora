@@ -11,7 +11,7 @@ export type Block = (
   pitch?: number,
   roll?: number
 ) => void;
-export type TravellerAction = "swipe" | "slam" | "cast" | "summon" | "dash";
+export type TravellerAction = "swipe" | "slam" | "cast" | "summon" | "dash" | "fusion";
 
 interface TravellerPose {
   time?: number;
@@ -19,6 +19,7 @@ interface TravellerPose {
   action?: TravellerAction;
   progress?: number;
   color?: string;
+  secondColor?: string;
   hit?: number;
   variant?: number;
 }
@@ -85,12 +86,15 @@ export function traveller(draw: Block, step: number, cloak: string, accent: stri
   const cast = action === "cast" ? wave : 0;
   const summon = action === "summon" ? wave : 0;
   const dash = action === "dash" ? wave : 0;
+  const fusion = action === "fusion" ? wave : 0;
+  const gather = action === "fusion" ? pulse(progress / 0.46) : 0;
+  const release = action === "fusion" ? pulse((progress - 0.28) / 0.72) : 0;
   const lift = action === "slam" ? pulse(progress / 0.21) : 0;
   const slam = action === "slam" ? clamp((progress - 0.13) / 0.12) * (1 - clamp((progress - 0.33) / 0.48)) : 0;
   const walk = Number(pose.moving ?? step !== 0) * (1 - slam);
   const swing = Math.sin(step) * walk;
   const offset = breath * 0.014 + Math.abs(swing) * 0.034 - 0.124 * slam + 0.055 * lift;
-  const pitch = 0.115 * walk + 0.5 * dash + 0.67 * slam + 0.23 * swipe - 0.39 * hit;
+  const pitch = 0.115 * walk + 0.5 * dash + 0.67 * slam + 0.23 * swipe - 0.39 * hit + 0.22 * gather - 0.18 * release;
   const roll = -0.09 * swing + (progress - 0.47) * swipe * 0.87 + hit * 0.21;
   const box = lean(draw, 0.27, offset, pitch, roll);
   const hair = variant === undefined ? "#3c2e36" : variant < 0.33 ? "#944a31" : variant < 0.66 ? "#413031" : "#c7ad87";
@@ -106,18 +110,29 @@ export function traveller(draw: Block, step: number, cloak: string, accent: stri
     const side = s > 0 ? 1 : 0;
     const sweep = swipe * side;
     const arc = (clamp((progress - 0.06) / 0.72) - 0.5) * 2.62;
-    const handX = s * (0.235 + 0.17 * summon + 0.06 * lift) + sweep * (Math.sin(arc) * 0.345 - 0.095);
+    const handX =
+      s * (0.235 + 0.17 * summon + 0.06 * lift - 0.147 * gather + 0.23 * release) +
+      sweep * (Math.sin(arc) * 0.345 - 0.095);
     const handY =
       0.315 +
       0.04 * Math.abs(swing) +
       0.61 * lift +
       0.091 * slam +
       0.37 * summon +
+      0.2 * gather +
+      0.45 * release +
       0.245 * cast +
       0.26 * sweep +
       0.016 * breath;
     const handZ =
-      0.042 - 0.18 * s * swing * (1 - wave) + 0.29 * cast + 0.14 * summon + 0.27 * slam + 0.315 * Math.cos(arc) * sweep;
+      0.042 -
+      0.18 * s * swing * (1 - wave) +
+      0.29 * cast +
+      0.14 * summon +
+      0.27 * slam +
+      0.315 * Math.cos(arc) * sweep +
+      0.29 * gather +
+      0.16 * release;
     const elbowX = 0.241 * s + (handX - 0.23 * s) * 0.48;
     const elbowY = (0.53 + handY) / 2 - 0.047 * (cast + sweep + summon);
     const elbowZ = handZ * 0.42 - 0.037 + 0.11 * lift;
@@ -140,9 +155,10 @@ export function traveller(draw: Block, step: number, cloak: string, accent: stri
         );
       }
     }
-    if (cast + summon + lift > 0.01) {
-      const glow = 0.167 * (cast + summon + lift);
-      box(handX, handY + 0.035, handZ + 0.112, glow, glow, glow, color, time * 9, s * time * 6);
+    if (cast + summon + lift + fusion > 0.01) {
+      const glow = 0.167 * (cast + summon + lift) + 0.22 * fusion;
+      const tint = side && fusion ? (pose.secondColor ?? color) : color;
+      box(handX, handY + 0.035, handZ + 0.112, glow, glow, glow, tint, time * 9, s * time * 6);
     }
   }
   box(0, 0.406, 0, 0.34, 0.39, 0.215, hit > 0.5 ? "#f58664" : cloak);
@@ -158,7 +174,8 @@ export function traveller(draw: Block, step: number, cloak: string, accent: stri
   const blink = (time + (variant ?? 0) * 4) % 4.1 > 3.98;
   for (const s of [-1, 1]) box(s * 0.081, 0.647, 0.16, 0.045, blink ? 0.012 : 0.05, 0.021, "#231f29");
   box(0, 0.57, 0, 0.418, 0.094, 0.37, accent);
-  const flap = 0.105 + 0.085 * Math.sin(time * 4) + walk * (0.57 + 0.2 * Math.sin(step * 2)) + 0.43 * swipe;
+  const flap =
+    0.105 + 0.085 * Math.sin(time * 4) + walk * (0.57 + 0.2 * Math.sin(step * 2)) + 0.43 * swipe + 0.68 * release;
   const tailY = 0.383 - 0.133 * Math.cos(flap),
     tailZ = -0.142 - 0.133 * Math.sin(flap);
   box(0, 0.464, -0.142, 0.385, 0.19, 0.062, accent);

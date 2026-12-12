@@ -980,7 +980,7 @@ export class Explorer {
       ctx.fillStyle = "#243723a0";
       ctx.fillRect(px - figure, py - figure * 0.2, figure * 2, figure * 0.65);
       const sway = distance > 0 ? Math.sin(this.steps) : 0;
-      const strike = this.encounters?.cast ?? this.encounters?.wave;
+      const strike = this.encounters?.cast ?? this.encounters?.wave ?? this.encounters?.burst;
       const lift = strike ? 0.85 * Math.sin((Math.PI * strike.time) / strike.duration) : Math.abs(sway) * 0.42;
       ctx.save();
       ctx.translate(px, py - figure * lift);

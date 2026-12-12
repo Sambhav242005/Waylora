@@ -10,6 +10,7 @@ import {
   windupSeconds
 } from "./encounters";
 import { portrait } from "./figures";
+import { drawFusion } from "./fusion-art";
 import type { Shrine } from "./sanctuaries";
 import { shrineIcon, WARDEN_SCALE } from "./shrine-art";
 import { shrineState } from "./shrine-hunt";
@@ -228,7 +229,8 @@ export function drawOverlays(
   }
   if (player) {
     const size = figureSize;
-    const { ward, grace, cast, familiar, wave } = encounters;
+    const { ward, grace, cast, familiar, wave, burst } = encounters;
+    if (burst) drawFusion(ctx, burst, originX, originY, scale);
     if (encounters.dodgeTime > 0) dodgeTrail(ctx, encounters, px, py, size);
     if (ward || grace) ring(ctx, px, py, size * 0.43, grace ? "#c6fff3" : "#ffd776");
     if (wave) {

@@ -1,10 +1,11 @@
 import type { WayloreControls } from "@/services/waylore-generation";
 import { censusDialog, setupAtlas, stopTour, updateTour } from "./atlas";
 import { branches, enterHall, hallDialog, updateChapter } from "./chapter";
-import { Combat, fieldGuide } from "./combat";
+import { Combat } from "./combat";
 import { WorldDirector } from "./director";
 import { DISCIPLINES } from "./encounters";
 import { DEFAULT_TILE_PIXELS, Explorer } from "./explorer";
+import { fieldGuide } from "./field-guide";
 import {
   JOURNEY_DEFAULTS,
   journeyGoal,
@@ -23,6 +24,7 @@ import { ShrineGuide, shrineDialog } from "./shrine-guide";
 import { bearingTo, nearShrine, shrineState, warden } from "./shrine-hunt";
 import { type TravelChoice, type TurnAudit, type WeatherMode, WorldSimulation } from "./simulation";
 import { SimulationSession } from "./simulation-session";
+import { Soundscape } from "./soundscape";
 import {
   COLUMNS,
   cellAt,
@@ -114,6 +116,34 @@ let shrineGuide: ShrineGuide | undefined;
 let director: WorldDirector | undefined;
 const directorSwitch = $<HTMLInputElement>("director");
 const journalButton = $("journal-toggle");
+const sound = new Soundscape();
+const soundButton = $<HTMLButtonElement>("sound");
+soundButton.onclick = async () => {
+  const wasEnabled = sound.enabled;
+  soundButton.disabled = true;
+  try {
+    const enabled = await sound.toggle();
+    soundButton.setAttribute("aria-pressed", String(enabled));
+    const unavailable = !enabled && !wasEnabled;
+    soundButton.title = unavailable
+      ? "Game sound unavailable. Click to retry."
+      : enabled
+        ? "Mute game sound"
+        : "Turn on game sound";
+    soundButton.setAttribute("aria-label", unavailable ? soundButton.title : "Game sound");
+    soundButton.classList.toggle("unavailable", unavailable);
+  } finally {
+    soundButton.disabled = false;
+    if (view === "explore") canvas.focus({ preventScroll: true });
+  }
+};
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) sound.suspend();
+});
+window.addEventListener("pagehide", event => {
+  if (event.persisted) sound.suspend();
+  else sound.dispose();
+});
 const builder = document.querySelector<HTMLDetailsElement>(".builder-panel")!;
 const designForm = $<HTMLFormElement>("design");
 designForm.addEventListener("focusin", () => {
@@ -146,7 +176,7 @@ function cameraControls() {
   canvas.setAttribute(
     "aria-label",
     mode === "3d"
-      ? "3D landscape. WASD to move, Q or R to turn, Space to attack, F to slam, Shift to dodge, H for shrines."
+      ? "3D landscape. WASD to move, Q or R to turn, Space to attack, F to slam, Shift to dodge, X for fusion, P for powers, H for shrines."
       : "Overhead map. Move with WASD or arrow keys."
   );
 }
@@ -168,14 +198,20 @@ $("powers").onclick = () => {
   followRoad(false);
   combat.guide(explorer.position());
 };
-function attack(slam: boolean) {
+function attack(action: "attack" | "slam" | "fusion") {
   if (!explorer || !combat || busy || saveConflict || view !== "explore") return;
   followRoad(false);
-  combat.attack(explorer.position(), explorer.heading, slam);
+  if (action === "fusion" && !combat.encounters.fusion) {
+    keys.clear();
+    combat.guide(explorer.position(), true);
+    return;
+  }
+  combat.attack(explorer.position(), explorer.heading, action);
   canvas.focus({ preventScroll: true });
 }
-$("cast").onclick = () => attack(false);
-$("slam").onclick = () => attack(true);
+$("cast").onclick = () => attack("attack");
+$("slam").onclick = () => attack("slam");
+$("fusion").onclick = () => attack("fusion");
 function manualMotion(bearing: number) {
   return worldMotion(
     Number(keys.has("w")) - Number(keys.has("s")),
@@ -765,7 +801,10 @@ async function runSimulation(hours: number, choice?: TravelChoice, automatic = f
 
 function setView(next: View): void {
   stopTour();
-  if (next !== "explore") followRoad(false);
+  if (next !== "explore") {
+    followRoad(false);
+    sound.suspend();
+  }
   if (view !== next) {
     explorer?.setGodMode(next === "god");
     $("drainage").setAttribute("aria-pressed", "false");
@@ -782,7 +821,7 @@ function setView(next: View): void {
     "aria-label",
     next === "god"
       ? "God mode. Drag or use arrow keys to pan, and scroll to zoom."
-      : "WASD to move, Space to attack, F to slam, Shift to dodge, P for powers and H for shrines."
+      : "WASD to move, Space to attack, F to slam, Shift to dodge, X for fusion, P for powers and H for shrines."
   );
   if (frame) frame.inert = next !== "atlas";
   for (const name of ["explore", "god", "atlas"]) {
@@ -1272,7 +1311,11 @@ window.addEventListener("keydown", event => {
     if (event.key.toLowerCase() === "h" && !event.repeat) shrineDialog.close();
     return;
   }
-  if (hallDialog.open || branches.open || shop.open || censusDialog.open || fieldGuide.open) return;
+  if (fieldGuide.open) {
+    if (event.key.toLowerCase() === "p" && !event.repeat && !event.ctrlKey && !event.metaKey) fieldGuide.close();
+    return;
+  }
+  if (hallDialog.open || branches.open || shop.open || censusDialog.open) return;
   if (event.target instanceof Node && designForm.contains(event.target)) return;
   if (
     view === "explore" &&
@@ -1286,6 +1329,7 @@ window.addEventListener("keydown", event => {
     const action: Record<string, string> = {
       " ": "cast",
       f: "slam",
+      x: "fusion",
       p: "powers",
       h: "shrines",
       shift: "dodge",
@@ -1485,6 +1529,8 @@ function animate(time: number): void {
     if (simulation) {
       const i = Math.floor(inspection?.z ?? position.z) * COLUMNS + Math.floor(inspection?.x ?? position.x);
       const weather = simulation.weatherAt(i);
+      if (sound.enabled && combat && view === "explore")
+        sound.update(combat.encounters, weather, simulation.state.hour, paused || document.hidden);
       const forecast = [1, 2, 3]
         .map(hour => `${Math.round(simulation!.weatherAt(i, simulation!.state.hour + hour).chance * 100)}%`)
         .join(" / ");

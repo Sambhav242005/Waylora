@@ -28,6 +28,13 @@
         <button id="atlas" type="button" aria-pressed="false">Azgaar map</button>
       </div>
       <div class="world-tools">
+        <button id="sound" type="button" class="secondary" title="Turn on game sound" aria-pressed="false" aria-label="Game sound">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 9h4l5-5v16l-5-5H3z"/>
+            <path class="muted" d="m16 10 5 5m0-5-5 5"/>
+            <path class="audible" d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>
+          </svg>
+        </button>
         <button id="builder-open" type="button" class="secondary">New world</button>
         <button id="journal-toggle" type="button" class="secondary" aria-expanded="false" aria-controls="journal">Journal</button>
       </div>
@@ -199,6 +206,10 @@
             <button id="dodge" type="button" title="Dodge in your movement direction (Shift)">
               <small id="dodge-key">Shift</small><strong>Dodge</strong>
             </button>
+            <button id="fusion" type="button" title="Use your fusion art (X)">
+              <canvas width="68" height="68" id="fusion-glyph" aria-hidden="true"></canvas>
+              <span><small id="fusion-key">X · Fusion</small> <strong id="fusion-name">Eclipse</strong></span>
+            </button>
           </div>
         </section>
         <div id="motion" class="motion" aria-label="Movement controls" hidden>
@@ -239,14 +250,37 @@
     </dialog>
     <dialog id="field-guide" aria-labelledby="field-title">
       <div class="shop-heading">
-        <div><span class="folio">Traveller’s field guide</span><h2 id="field-title">Choose your powers</h2></div>
+        <div><span class="folio">Traveller’s field guide</span><h2 id="field-title">Powers &amp; creatures</h2></div>
         <button class="secondary" id="guide-close">Done · Esc</button>
       </div>
-      <p>Choose one or two powers. A third replaces the oldest. Space sweeps nearby enemies or casts at range. F stuns enemies on all sides. Hold a direction and tap Shift to dodge a strike.</p>
-      <div id="power-list"></div>
-      <p id="power-summary" role="status"></p>
-      <h2>Nearby creatures</h2>
-      <div id="creature-list"></div>
+      <div id="equipped-art" role="status">
+        <canvas width="102" height="102" id="art-glyph" aria-hidden="true"></canvas>
+        <div>
+          <strong id="art-name"></strong>
+          <span id="art-description"></span>
+        </div>
+        <b id="art-charge"></b>
+      </div>
+      <div class="guide-views" role="group" aria-label="Field guide sections">
+        <button type="button" aria-controls="disciplines" aria-pressed="true">Powers</button>
+        <button type="button" aria-controls="combinations" aria-pressed="false">Fusion arts</button>
+        <button type="button" aria-controls="creatures" aria-pressed="false">Creatures</button>
+      </div>
+      <section id="disciplines">
+        <p>Choose one or two powers. A third replaces the oldest. Pair two to unlock a fusion art, then use it with <kbd>X</kbd> at full charge.</p>
+        <div id="power-list"></div>
+        <p id="power-summary"></p>
+        <p><kbd>Space</kbd> Sweep or cast &nbsp; <kbd>F</kbd> Slam &nbsp; <kbd>Shift</kbd> Dodge &nbsp; <kbd>X</kbd> Fusion</p>
+      </section>
+      <section id="combinations" hidden>
+        <p>Choose an art to equip both powers. Charge is shared. Land an attack for 20%, hit with Slam for 30% or dodge a strike for 25%.</p>
+        <p id="matchup" hidden></p>
+        <div id="fusion-list"></div>
+      </section>
+      <section id="creatures" hidden>
+        <p>Choose a nearby creature to compare how your powers match up against it. Strong pairs deal 35% more damage. Resisted pairs deal 35% less.</p>
+        <div id="creature-list"></div>
+      </section>
     </dialog>
     <dialog id="census" aria-labelledby="census-title">
       <div class="shop-heading">
