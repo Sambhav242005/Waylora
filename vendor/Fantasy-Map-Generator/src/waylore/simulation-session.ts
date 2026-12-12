@@ -1,4 +1,7 @@
+import { DISASTER_RULES, type Hazard } from "./disasters";
 import { JOURNEY_DEFAULTS } from "./journey";
+import { REALM_RULES, type RealmAction } from "./realm";
+import { database, writeSave } from "./save-store";
 import {
   SIMULATION_DEFAULTS,
   type SimulationState,
@@ -10,8 +13,10 @@ import {
 
 interface Command {
   hour: number;
-  action: "start" | "advance" | "walk" | "interact" | "journey-upgrade" | TravelChoice;
+  action: "start" | "advance" | "walk" | "interact" | "journey-upgrade" | "realm-upgrade" | "realm" | TravelChoice;
+  decision?: RealmAction;
   weather?: WeatherMode;
+  hazard?: Hazard;
   tiles?: number[];
 }
 
@@ -23,13 +28,15 @@ interface Receipt {
   audit?: TurnAudit;
 }
 
-interface Save {
+export interface Save {
   version: 1;
   worldHash: string;
   parameters: typeof SIMULATION_DEFAULTS;
   state: SimulationState;
   receipts: Receipt[];
   journeyParameters?: typeof JOURNEY_DEFAULTS;
+  realmParameters?: typeof REALM_RULES;
+  disasterParameters?: typeof DISASTER_RULES;
 }
 
 async function hashJSON(value: unknown): Promise<string> {
@@ -55,27 +62,51 @@ async function hashState(state: SimulationState): Promise<string> {
   const hashes: string[] = [];
   for (const layer of [surface, soil, groundwater, snow, topsoil, sediment, deposit]) {
     if (!(layer instanceof Float64Array)) throw Error("Invalid simulation layer.");
-    const bytes = new Uint8Array(layer.byteLength);
-    bytes.set(new Uint8Array(layer.buffer, layer.byteOffset, layer.byteLength));
+    if (!(layer.buffer instanceof ArrayBuffer)) throw Error("Invalid simulation buffer.");
+    const bytes = new Uint8Array(layer.buffer, layer.byteOffset, layer.byteLength);
     const digest = await crypto.subtle.digest("SHA-256", bytes);
     hashes.push(Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join(""));
   }
   return hashJSON({ metadata, hashes });
 }
 
-async function database(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open("waylore-simulation", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("worlds");
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? Error("Could not open world storage."));
-    request.onblocked = () => reject(Error("World storage upgrade is blocked by another tab."));
-  });
-}
-
 export class SimulationSession {
   private receipts: Receipt[] = [];
   private savedHash: string | undefined;
+  private worker?: Worker;
+  private background = typeof Worker !== "undefined" && typeof window !== "undefined";
+
+  get weatherThread(): string {
+    return this.worker ? "worker" : this.background ? "ready" : "main";
+  }
+
+  dispose() {
+    this.worker?.terminate();
+    this.worker = undefined;
+  }
+
+  private async runTurn(mode: WeatherMode, hazard?: Hazard): Promise<TurnAudit> {
+    if (!this.background) return this.simulation.advance(mode, hazard);
+    const map = this.worker ? undefined : this.simulation.map;
+    try {
+      this.worker ??= new Worker(new URL("./turn-worker.ts", import.meta.url), { type: "module" });
+      const worker = this.worker;
+      const result = await new Promise<{ state: SimulationState; audit: TurnAudit; error?: string }>(
+        (resolve, reject) => {
+          worker.onmessage = event => resolve(event.data);
+          worker.onerror = worker.onmessageerror = () => reject(Error("Weather worker unavailable."));
+          worker.postMessage({ map, state: this.simulation.state, mode, hazard });
+        }
+      );
+      if (result.error) throw Error(result.error);
+      this.simulation.state = result.state;
+      return result.audit;
+    } catch {
+      this.dispose();
+      this.background = false;
+      return this.simulation.advance(mode, hazard);
+    }
+  }
 
   constructor(
     readonly simulation: WorldSimulation,
@@ -103,6 +134,10 @@ export class SimulationSession {
         throw Error("Saved simulation is incompatible with this world or model.");
       if (saved.journeyParameters && JSON.stringify(saved.journeyParameters) !== JSON.stringify(JOURNEY_DEFAULTS))
         throw Error("Saved journey settings are incompatible.");
+      if (saved.realmParameters && JSON.stringify(saved.realmParameters) !== JSON.stringify(REALM_RULES))
+        throw Error("Saved chapter settings are incompatible.");
+      if (saved.disasterParameters && JSON.stringify(saved.disasterParameters) !== JSON.stringify(DISASTER_RULES))
+        throw Error("Saved disaster settings are incompatible.");
       let previousHash = this.worldHash;
       for (const receipt of saved.receipts) {
         const { hash, ...body } = receipt;
@@ -114,11 +149,12 @@ export class SimulationSession {
       if (!last || (await hashState(saved.state)) !== last.stateHash)
         throw Error("Saved simulation state hash does not match its audit.");
       const upgraded = !saved.state.journey && Boolean(this.simulation.map.journey);
+      const newChapter = !saved.state.realm && Boolean(this.simulation.realm);
       this.simulation.restore(saved.state);
       this.receipts = saved.receipts;
       this.savedHash = last.hash;
-      if (upgraded) {
-        await this.record({ hour: this.simulation.state.hour, action: "journey-upgrade" });
+      if (upgraded || newChapter) {
+        await this.record({ hour: this.simulation.state.hour, action: upgraded ? "journey-upgrade" : "realm-upgrade" });
         await this.persist();
       }
       return true;
@@ -137,11 +173,15 @@ export class SimulationSession {
     this.receipts.push({ ...body, hash: await hashJSON(body) });
   }
 
-  async advance(mode: WeatherMode): Promise<TurnAudit> {
+  async advance(mode: WeatherMode, hazard?: Hazard): Promise<TurnAudit> {
     const previous = this.simulation.state;
     try {
-      const audit = this.simulation.advance(mode);
-      await this.record({ hour: this.simulation.state.hour, action: "advance", weather: mode }, audit);
+      const preference = previous.hour % DISASTER_RULES.interval === 0 ? hazard : undefined;
+      const audit = await this.runTurn(mode, preference);
+      await this.record(
+        { hour: this.simulation.state.hour, action: "advance", weather: mode, hazard: preference },
+        audit
+      );
       return audit;
     } catch (error) {
       this.simulation.state = previous;
@@ -160,14 +200,29 @@ export class SimulationSession {
     }
   }
 
-  async walk(tiles: number[], mode: WeatherMode): Promise<boolean> {
-    const previous = structuredClone(this.simulation.state),
+  async walk(tiles: number[], mode: WeatherMode, hazard?: Hazard): Promise<boolean> {
+    // Walking replaces the journey object and advancing creates fresh physical layers.
+    const previous = { ...this.simulation.state },
       count = this.receipts.length;
     try {
       const hours = this.simulation.walk(tiles);
       await this.record({ hour: this.simulation.state.hour, action: "walk", tiles });
-      for (let i = 0; i < hours; i++) await this.advance(mode);
+      for (let i = 0; i < hours; i++) await this.advance(mode, hazard);
       return hours > 0;
+    } catch (error) {
+      this.simulation.state = previous;
+      this.receipts.length = count;
+      throw error;
+    }
+  }
+
+  async act(decision: RealmAction): Promise<void> {
+    const previous = structuredClone(this.simulation.state);
+    const count = this.receipts.length;
+    try {
+      this.simulation.act(decision);
+      await this.record({ hour: this.simulation.state.hour, action: "realm", decision });
+      await this.persist();
     } catch (error) {
       this.simulation.state = previous;
       this.receipts.length = count;
@@ -188,47 +243,30 @@ export class SimulationSession {
   }
 
   async persist(): Promise<void> {
-    const db = await database();
-    try {
+    const save: Save = {
+      version: 1,
+      worldHash: this.worldHash,
+      parameters: SIMULATION_DEFAULTS,
+      journeyParameters: JOURNEY_DEFAULTS,
+      realmParameters: REALM_RULES,
+      disasterParameters: DISASTER_RULES,
+      state: this.simulation.state,
+      receipts: this.receipts
+    };
+    const worker = this.worker;
+    const hash = this.receipts.at(-1)?.hash;
+    if (worker) {
       await new Promise<void>((resolve, reject) => {
-        const transaction = db.transaction("worlds", "readwrite");
-        const store = transaction.objectStore("worlds");
-        const request = store.get(this.worldHash);
-        let conflict = false;
-        request.onsuccess = () => {
-          const current = request.result as Save | undefined;
-          if (current?.receipts?.at(-1)?.hash !== this.savedHash) {
-            conflict = true;
-            transaction.abort();
-            return;
-          }
-          store.put(
-            {
-              version: 1,
-              worldHash: this.worldHash,
-              parameters: SIMULATION_DEFAULTS,
-              journeyParameters: JOURNEY_DEFAULTS,
-              state: this.simulation.state,
-              receipts: this.receipts
-            } satisfies Save,
-            this.worldHash
-          );
+        worker.onmessage = ({ data }) => (data.error ? reject(Error(data.error)) : resolve());
+        worker.onerror = worker.onmessageerror = () => {
+          this.dispose();
+          this.background = false;
+          reject(Error("The save worker stopped. Reload the world to check your progress."));
         };
-        transaction.oncomplete = () => {
-          this.savedHash = this.receipts.at(-1)?.hash;
-          resolve();
-        };
-        transaction.onerror = () => reject(transaction.error);
-        transaction.onabort = () =>
-          reject(
-            conflict
-              ? Error("Another tab saved this world. Reload before advancing further.")
-              : (transaction.error ?? Error("World save aborted."))
-          );
+        worker.postMessage({ save, expected: this.savedHash });
       });
-    } finally {
-      db.close();
-    }
+    } else await writeSave(save, this.savedHash);
+    this.savedHash = hash;
   }
 
   export(): Blob {
@@ -243,11 +281,15 @@ export class SimulationSession {
               columns: this.simulation.map.columns,
               rows: this.simulation.map.rows,
               crossing: this.simulation.map.crossing,
+              hazard: this.simulation.map.hazard,
+              spawn: this.simulation.map.spawn,
               destination: this.simulation.map.destination,
               journey: this.simulation.map.journey
             },
             parameters: SIMULATION_DEFAULTS,
             journeyParameters: JOURNEY_DEFAULTS,
+            realmParameters: REALM_RULES,
+            disasterParameters: DISASTER_RULES,
             state: serialState(this.simulation.state),
             receipts: this.receipts
           },

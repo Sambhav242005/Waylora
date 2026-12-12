@@ -68,6 +68,46 @@ function simulation(): WorldSimulation {
   });
 }
 
+it("restores a mined block and rolls back a conflicting chapter choice", async () => {
+  const start = () => {
+    const map = simulation().map;
+    map.roads.fill(1);
+    map.journey = { origin: { name: "East", tile: 0 }, destination: { name: "West", tile: 8 }, path: [0, 1, 2, 5, 8] };
+    return new SimulationSession(new WorldSimulation(map), "chapter");
+  };
+  const first = start();
+  const vault = first.simulation.realm!.vault;
+  await first.walk([1, 2, 5, 8], "seasonal");
+  await first.act({ kind: "mine", cell: vault.veins[0] });
+  const second = start();
+  expect(await second.restore()).toBe(true);
+  expect(second.simulation.state.realm?.mined).toEqual([vault.veins[0]]);
+  await first.act({ kind: "take", cell: vault.altar });
+  await expect(second.act({ kind: "storm", cell: vault.altar })).rejects.toThrow("Another tab");
+  expect(second.simulation.state.realm?.seal).toBe("sealed");
+  const restored = start();
+  await restored.restore();
+  expect(restored.simulation.state.realm?.seal).toBe("carried");
+  expect(JSON.parse(await restored.export().text()).receipts.at(-1).command.decision.kind).toBe("take");
+});
+
+it("upgrades a pre-chapter save once without resetting the player or the clock", async () => {
+  const map = simulation().map;
+  map.roads.fill(1);
+  map.journey = { origin: { name: "East", tile: 0 }, destination: { name: "West", tile: 8 }, path: [0, 1, 2, 5, 8] };
+  const legacy = new SimulationSession(new WorldSimulation(map), "legacy");
+  await legacy.walk([1, 2], "dry");
+  delete legacy.simulation.state.realm;
+  await legacy.advance("dry");
+  await legacy.persist();
+  for (let i = 0; i < 2; i++) {
+    const upgraded = new SimulationSession(new WorldSimulation(map), "legacy");
+    expect(await upgraded.restore()).toBe(true);
+    expect(upgraded.simulation.state).toMatchObject({ hour: 1, journey: { tile: 2 }, realm: { seal: "sealed" } });
+    expect(JSON.parse(await upgraded.export().text()).receipts).toHaveLength(3);
+  }
+});
+
 it("restores a saved turn with its event log and continues the same water balance", async () => {
   const first = new SimulationSession(simulation(), "world-hash");
   expect(await first.restore()).toBe(false);
@@ -82,6 +122,38 @@ it("restores a saved turn with its event log and continues the same water balanc
   expect(exported.inputs.seed).toBe(42);
   expect(exported.receipts).toHaveLength(3);
   expect(exported.receipts[2].previousHash).toBe(exported.receipts[1].hash);
+});
+
+it("records a director's forecast on the turn triggered by a walk and preserves it through reload", async () => {
+  const size = 41 * 41;
+  const path = Array.from({ length: 41 }, (_, i) => 820 + i);
+  const map = {
+    ...simulation().map,
+    columns: 41,
+    rows: 41,
+    ground: Float32Array.from({ length: size }, (_, i) => 60 - Math.floor(i / 41)),
+    water: new Uint8Array(size),
+    roads: new Uint8Array(size),
+    biomes: new Uint8Array(size).fill(5),
+    precipitation: new Uint8Array(size).fill(60),
+    temperature: new Float32Array(size).fill(18),
+    downstream: Int32Array.from({ length: size }, (_, i) => (i + 41 < size ? i + 41 : -1)),
+    journey: { origin: { name: "Alder", tile: path[0] }, destination: { name: "Bay", tile: path[40] }, path }
+  };
+  for (const i of path) map.roads[i] = 1;
+  const first = new SimulationSession(new WorldSimulation(map), "disaster");
+  await first.record({ hour: 0, action: "start" });
+  await first.walk(path.slice(1, 13), "dry", "landslide");
+  expect(first.simulation.state.disaster).toMatchObject({ kind: "landslide", phase: "warning" });
+  await first.advance("dry", "wildfire");
+  await first.persist();
+  const second = new SimulationSession(new WorldSimulation(map), "disaster");
+  expect(await second.restore()).toBe(true);
+  await second.advance("dry");
+  expect(second.simulation.state.disaster).toMatchObject({ kind: "landslide", phase: "active" });
+  const exported = JSON.parse(await second.export().text());
+  expect(exported.receipts[2].command).toMatchObject({ action: "advance", hour: 1, hazard: "landslide" });
+  expect(exported.receipts[3].command.hazard).toBeUndefined();
 });
 
 it("detects fractional state damage and rejects a stale tab saving over a newer turn", async () => {

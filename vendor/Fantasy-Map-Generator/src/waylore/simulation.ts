@@ -1,3 +1,4 @@
+import { advanceDisaster, DISASTER_RULES, type Disaster, type Hazard, validDisaster } from "./disasters";
 import {
   initialJourney,
   JOURNEY_DEFAULTS,
@@ -6,6 +7,18 @@ import {
   journeyGoal,
   validateJourney
 } from "./journey";
+import {
+  actInRealm,
+  createRealm,
+  moveCart,
+  nearby,
+  newRealm,
+  REALM_RULES,
+  type Realm,
+  type RealmAction,
+  type RealmState,
+  validRealm
+} from "./realm";
 import { weatherFront } from "./weather";
 
 export const SIMULATION_DEFAULTS = {
@@ -48,6 +61,9 @@ export interface SimulationMap {
   crossing: number[];
   destination: string;
   journey?: JourneyPlan;
+  hazard?: Hazard;
+  buildings?: Uint8Array;
+  spawn?: number;
 }
 
 export interface WorldEvent {
@@ -62,6 +78,8 @@ export interface WorldEvent {
     | "departed"
     | "arrived"
     | "late"
+    | "disaster"
+    | "realm"
     | "quest";
   text: string;
   reason: string;
@@ -92,6 +110,8 @@ export interface SimulationState {
   courier: Courier;
   events: WorldEvent[];
   journey?: JourneyState;
+  realm?: RealmState;
+  disaster?: Disaster;
 }
 
 export interface TurnAudit {
@@ -118,36 +138,48 @@ const clone = (state: SimulationState): SimulationState => structuredClone(state
 
 export class WorldSimulation {
   state: SimulationState;
+  readonly realm?: Realm;
+  private readonly tradeRoad: Set<number>;
   readonly ocean: Uint8Array;
   readonly bed: Float64Array;
   readonly permeability: Float64Array;
   readonly stormCatchment: Uint8Array;
-  private readonly neighbors: number[][];
+  private readonly offsets: number[];
+
+  private atEdge(i: number): boolean {
+    const { columns, rows } = this.map;
+    return i < columns || i >= columns * (rows - 1) || i % columns === 0 || i % columns === columns - 1;
+  }
+
+  private neighbors(i: number): number[] {
+    const { columns, rows } = this.map;
+    const cells = [];
+    if (i % columns > 0) cells.push(i - 1);
+    if ((i % columns) + 1 < columns) cells.push(i + 1);
+    if (i >= columns) cells.push(i - columns);
+    if (i + columns < columns * rows) cells.push(i + columns);
+    return cells;
+  }
 
   constructor(readonly map: SimulationMap) {
+    this.realm = map.journey ? createRealm(map.journey, map.seed) : undefined;
+    this.tradeRoad = new Set(map.journey?.path);
     const size = map.columns * map.rows;
     const layers = [map.ground, map.water, map.roads, map.biomes, map.precipitation, map.temperature, map.downstream];
+    if (map.buildings) layers.push(map.buildings);
     if (size < 1 || layers.some(layer => layer.length !== size)) throw Error("Simulation map dimensions do not match.");
-    this.neighbors = Array.from({ length: size }, (_, i) => {
-      const x = i % map.columns,
-        y = Math.floor(i / map.columns);
-      return [
-        x > 0 ? i - 1 : -1,
-        x + 1 < map.columns ? i + 1 : -1,
-        y > 0 ? i - map.columns : -1,
-        y + 1 < map.rows ? i + map.columns : -1
-      ].filter(n => n >= 0);
-    });
+    // Interior runoff uses the same four offsets without storing a JS array per tile.
+    this.offsets = [-1, 1, -map.columns, map.columns];
     this.ocean = new Uint8Array(size);
     const queue: number[] = [];
     for (let i = 0; i < size; i++) {
-      if (this.neighbors[i].length < 4 && map.water[i] === 1) {
+      if (this.atEdge(i) && map.water[i] === 1) {
         this.ocean[i] = 1;
         queue.push(i);
       }
     }
     for (let q = 0; q < queue.length; q++) {
-      for (const next of this.neighbors[queue[q]]) {
+      for (const next of this.neighbors(queue[q])) {
         if (map.water[next] !== 1 || this.ocean[next]) continue;
         this.ocean[next] = 1;
         queue.push(next);
@@ -164,15 +196,19 @@ export class WorldSimulation {
     this.stormCatchment = new Uint8Array(size);
     const target = map.crossing.find(i => map.water[i] === 2) ?? map.crossing[0];
     if (target !== undefined) {
-      const upstream: number[][] = Array.from({ length: size }, () => []);
+      // Each tile drains to at most one receiver, so tributaries can share a packed list.
+      const upstream = new Int32Array(size).fill(-1);
+      const sibling = new Int32Array(size);
       for (let i = 0; i < size; i++) {
         const receiver = map.downstream[i];
-        if (receiver >= 0 && receiver < size) upstream[receiver].push(i);
+        if (receiver < 0 || receiver >= size) continue;
+        sibling[i] = upstream[receiver];
+        upstream[receiver] = i;
       }
       const catchment = [target];
       this.stormCatchment[target] = 1;
       for (let q = 0; q < catchment.length; q++) {
-        for (const i of upstream[catchment[q]]) {
+        for (let i = upstream[catchment[q]]; i >= 0; i = sibling[i]) {
           if (this.stormCatchment[i]) continue;
           this.stormCatchment[i] = 1;
           catchment.push(i);
@@ -218,6 +254,7 @@ export class WorldSimulation {
     };
     this.state.closed = this.crossingClosed();
     if (map.journey) this.state.journey = initialJourney(map.journey);
+    if (this.realm) this.state.realm = newRealm();
     this.record(
       "begin",
       map.journey
@@ -239,7 +276,7 @@ export class WorldSimulation {
     const humidity = Math.min(1, this.map.precipitation[i] / 80);
     const chance = Math.min(0.95, Math.max(0.02, 0.12 + humidity * 0.65 + season * 0.1));
     const wet = (front + 1) / 2 > 1 - chance;
-    const rain =
+    let rain =
       mode === "dry"
         ? 0
         : mode === "storm"
@@ -249,6 +286,13 @@ export class WorldSimulation {
           : wet
             ? 0.001 + humidity * 0.003 * Math.max(0, front) + Math.max(0, (front - 0.35) / 0.65) ** 3 * 0.022
             : 0;
+    const seal = this.state.realm?.seal;
+    if (rain && mode === "seasonal" && this.realm && (seal === "storm" || seal === "crown")) {
+      const center = seal === "storm" ? this.realm.vault.tile : this.realm.castle.tile;
+      const dx = x - (center % this.map.columns),
+        dy = y - Math.floor(center / this.map.columns);
+      if (dx * dx + dy * dy <= REALM_RULES.radius ** 2) rain *= REALM_RULES[seal];
+    }
     const cloud = mode === "dry" ? 0.05 : Math.min(1, (front + 1) / 2 + (rain > 0 ? 0.3 : 0));
     return { temperature, chance: mode === "dry" ? 0 : mode === "storm" ? Number(rain > 0) : chance, rain, cloud };
   }
@@ -258,13 +302,52 @@ export class WorldSimulation {
     return Math.max(0, this.state.surface[i] - (this.map.water[i] === 2 ? SIMULATION_DEFAULTS.channelDepth : 0));
   }
 
-  blocked(i: number): boolean {
-    return (
-      this.floodDepth(i) >=
-      (this.map.roads[i] && this.map.water[i] === 2
+  raised(i: number): boolean {
+    const realm = this.state.realm;
+    return Boolean(realm && (realm.paving.includes(i) || (realm.seal === "causeway" && this.tradeRoad.has(i))));
+  }
+
+  flooded(i: number): boolean {
+    const limit =
+      this.map.roads[i] && this.map.water[i] === 2
         ? SIMULATION_DEFAULTS.bridgeClearance
-        : SIMULATION_DEFAULTS.floodDepth)
+        : SIMULATION_DEFAULTS.floodDepth;
+    return this.floodDepth(i) >= limit + (this.raised(i) ? REALM_RULES.clearance : 0);
+  }
+
+  dangerAt(i: number): number {
+    const event = this.state.disaster;
+    if (event?.phase !== "active" || !event.tiles.includes(i)) return 0;
+    return event.kind === "wildfire" ? DISASTER_RULES.wildfireDamage : DISASTER_RULES.landslideDamage;
+  }
+
+  blocked(i: number): boolean {
+    return this.flooded(i) || this.dangerAt(i) > 0;
+  }
+
+  // A traveler caught inside the footprint can still walk out.
+  canStep(from: number, to: number): boolean {
+    if (this.dangerAt(to) && !this.dangerAt(from)) return false;
+    return !this.flooded(to) || this.floodDepth(to) < this.floodDepth(from);
+  }
+
+  act(action: RealmAction): void {
+    const { realm, journey } = this.state;
+    if (!realm || !journey || !this.realm) throw Error("This map has no connected trade road.");
+    if (action.kind === "pave" || action.kind === "lift") {
+      if (!this.map.roads[journey.tile]) throw Error("Stand on a road first.");
+    } else {
+      const hall = action.kind === "causeway" || action.kind === "crown" ? this.realm.castle : this.realm.vault;
+      if (!nearby(hall, journey.tile, this.map.columns) || this.blocked(hall.tile))
+        throw Error("Entrance out of reach.");
+    }
+    const text = actInRealm(realm, action, this.realm, journey.tile, this.map.columns);
+    this.state.closed = this.crossingClosed();
+    this.state.floodedRoads = this.map.roads.reduce(
+      (count, road, i) => count + Number(Boolean(road) && this.flooded(i)),
+      0
     );
+    this.record("realm", text, `Player chose ${action.kind} at road position ${journey.tile}.`);
   }
 
   private crossingClosed(): boolean {
@@ -275,8 +358,9 @@ export class WorldSimulation {
     this.state.events.push({ hour: this.state.hour, kind, text, reason });
   }
 
-  advance(mode: WeatherMode): TurnAudit {
+  advance(mode: WeatherMode, hazard?: Hazard): TurnAudit {
     if (!["seasonal", "dry", "storm"].includes(mode)) throw Error("Unknown weather mode.");
+    if (hazard !== undefined && hazard !== "wildfire" && hazard !== "landslide") throw Error("Unknown disaster.");
     const previous = this.state,
       next = clone(previous);
     const before = waterTotal(previous),
@@ -326,8 +410,7 @@ export class WorldSimulation {
       for (let i = 0; i < next.surface.length; i++) {
         const volume = next.surface[i];
         if (this.ocean[i] || volume <= 0) continue;
-        const edge = this.neighbors[i].length < 4;
-        if (edge) {
+        if (this.atEdge(i)) {
           const loss = volume * d.transportFraction;
           const sedimentLoss = next.sediment[i] * d.transportFraction;
           transfers[i] -= loss;
@@ -338,7 +421,10 @@ export class WorldSimulation {
         }
         const head = this.bed[i] + volume;
         let totalDrop = 0;
-        for (const n of this.neighbors[i]) totalDrop += Math.max(0, head - this.bed[n] - next.surface[n]);
+        for (const offset of this.offsets) {
+          const n = i + offset;
+          totalDrop += Math.max(0, head - this.bed[n] - next.surface[n]);
+        }
         if (!totalDrop) continue;
         const outflow = Math.min(volume * d.transportFraction, totalDrop * 0.1);
         const eroded = this.map.water[i] === 1 ? 0 : Math.min(next.topsoil[i], outflow * d.erosionRate);
@@ -347,7 +433,8 @@ export class WorldSimulation {
         const sedimentOut = (next.sediment[i] * outflow) / volume;
         transfers[i] -= outflow;
         sedimentTransfers[i] -= sedimentOut;
-        for (const n of this.neighbors[i]) {
+        for (const offset of this.offsets) {
+          const n = i + offset;
           const fraction = Math.max(0, head - this.bed[n] - next.surface[n]) / totalDrop;
           const transfer = outflow * fraction,
             sediment = sedimentOut * fraction;
@@ -368,6 +455,9 @@ export class WorldSimulation {
         next.deposit[i] += settled;
       }
     }
+    next.hour++;
+    next.weather = mode;
+    evaporation += advanceDisaster(this.map, next, hazard);
     const after = waterTotal(next);
     const residual = before + rain - evaporation - discharged - after;
     const sedimentResidual = sedimentBefore - sedimentDischarged - sedimentTotal(next);
@@ -376,8 +466,6 @@ export class WorldSimulation {
         `Simulation conservation failed. Water residual ${residual}, sediment residual ${sedimentResidual}. Turn rolled back.`
       );
     }
-    next.hour++;
-    next.weather = mode;
     this.state = next;
     const closed = this.crossingClosed();
     if (closed !== previous.closed)
@@ -391,15 +479,26 @@ export class WorldSimulation {
           : "All crossing tiles are below the safety limit."
       );
     next.closed = closed;
-    next.floodedRoads = this.map.roads.reduce((count, road, i) => count + Number(Boolean(road) && this.blocked(i)), 0);
+    next.floodedRoads = this.map.roads.reduce((count, road, i) => count + Number(Boolean(road) && this.flooded(i)), 0);
     if (Boolean(next.floodedRoads) !== Boolean(previous.floodedRoads))
       this.record(
         next.floodedRoads ? "flood" : "roads_reopened",
         next.floodedRoads
-          ? `Floodwater makes ${next.floodedRoads} road tiles unsafe. Travelers must check their routes.`
+          ? `Floodwater makes ${next.floodedRoads} road ${next.floodedRoads === 1 ? "tile" : "tiles"} unsafe. Travelers must check their routes.`
           : "Floodwater has receded from the road network. Previously submerged routes can be used again.",
         "Road safety follows measured water depth at every tile. Local closures can occur while the courier's crossing remains open."
       );
+    if (next.realm && this.map.journey) {
+      moveCart(next.realm, this.map.journey.path, i => this.blocked(i));
+      if (next.realm.waiting !== previous.realm?.waiting)
+        this.record(
+          "realm",
+          next.realm.waiting
+            ? "The trade cart stopped at an unsafe stretch of road."
+            : "The trade cart is moving again.",
+          "The driver checks each road tile for floodwater and active disasters."
+        );
+    }
     this.moveCourier();
     return {
       hour: next.hour,
@@ -453,7 +552,7 @@ export class WorldSimulation {
       if (!courier.delayed)
         this.record(
           "wait",
-          "The courier shelters beside the road as floodwater blocks the next step.",
+          "The courier shelters beside the road until the route is safe.",
           "The next route tile is unsafe."
         );
       courier.delayed = true;
@@ -493,7 +592,7 @@ export class WorldSimulation {
     parent[start] = -1;
     for (let q = 0; q < queue.length && parent[destination] === -2; q++) {
       const i = queue[q];
-      for (const n of this.neighbors[i]) {
+      for (const n of this.neighbors(i)) {
         if (parent[n] !== -2 || this.blocked(n) || this.map.water[n] === 1) continue;
         if (!this.map.roads[n] || (this.map.water[n] === 2 && !this.map.roads[n])) continue;
         if (choice === "detour" && this.map.crossing.includes(n) && n !== start && n !== destination) continue;
@@ -559,7 +658,7 @@ export class WorldSimulation {
         (i, index) =>
           this.map.roads[i] &&
           this.map.water[i] !== 1 &&
-          (!index || this.neighbors[courier.route[index - 1]].includes(i))
+          (!index || this.neighbors(courier.route[index - 1]).includes(i))
       ) ||
       !Number.isInteger(courier.progress) ||
       courier.progress < 0 ||
@@ -588,6 +687,8 @@ export class WorldSimulation {
             "departed",
             "arrived",
             "late",
+            "disaster",
+            "realm",
             "quest"
           ].includes(e.kind) &&
           typeof e.text === "string" &&
@@ -599,11 +700,22 @@ export class WorldSimulation {
       throw Error("Invalid saved story state.");
     }
     if (state.journey && !validateJourney(state.journey, this.map)) throw Error("Invalid saved player journey.");
+    if (state.disaster !== undefined && !validDisaster(this.map, state.hour, state.disaster))
+      throw Error("Invalid saved disaster.");
+    if (
+      state.realm !== undefined &&
+      (!state.realm ||
+        !this.realm ||
+        !this.map.journey ||
+        !validRealm(state.realm, this.realm, this.map.journey, this.map.roads))
+    )
+      throw Error("Invalid saved realm.");
     const previous = this.state;
     this.state = clone(state);
+    if (this.realm && !this.state.realm) this.state.realm = newRealm();
     if (
       this.crossingClosed() !== state.closed ||
-      this.map.roads.reduce((count, road, i) => count + Number(Boolean(road) && this.blocked(i)), 0) !==
+      this.map.roads.reduce((count, road, i) => count + Number(Boolean(road) && this.flooded(i)), 0) !==
         state.floodedRoads
     ) {
       this.state = previous;
@@ -625,12 +737,12 @@ export class WorldSimulation {
     for (const tile of tiles) {
       if (
         !Number.isInteger(tile) ||
-        !this.neighbors[journey.tile].includes(tile) ||
+        !this.neighbors(journey.tile).includes(tile) ||
         this.ocean[tile] ||
-        (this.blocked(tile) && this.floodDepth(tile) >= this.floodDepth(journey.tile)) ||
+        !this.canStep(journey.tile, tile) ||
         Math.abs(this.map.ground[tile] - this.map.ground[journey.tile]) > 6
       )
-        throw Error("That step is blocked by terrain or water.");
+        throw Error("That step is blocked by terrain, water or a disaster.");
       journey.tile = tile;
       journey.walked++;
       journey.remainder++;

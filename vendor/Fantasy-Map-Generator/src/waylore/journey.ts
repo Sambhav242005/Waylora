@@ -14,9 +14,14 @@ interface RoadMap {
   ground: Float32Array;
 }
 
+export interface RoadStop {
+  name: string;
+  tile: number;
+}
+
 export interface JourneyPlan {
-  origin: { name: string; tile: number };
-  destination: { name: string; tile: number };
+  origin: RoadStop;
+  destination: RoadStop;
   path: number[];
 }
 
@@ -78,12 +83,8 @@ export function roadPath(
   return trace(roadTree(map, start, blocked), end);
 }
 
-export function planJourney(
-  map: RoadMap,
-  towns: { name: string; x: number; z: number; radius: number }[],
-  crossing: number[]
-): JourneyPlan | undefined {
-  const places = towns.flatMap(town => {
+export function roadStops(map: RoadMap, towns: { name: string; x: number; z: number; radius: number }[]): RoadStop[] {
+  return towns.flatMap(town => {
     let best = -1,
       distance = Infinity;
     for (let dz = -town.radius - 2; dz <= town.radius + 2; dz++) {
@@ -100,6 +101,58 @@ export function planJourney(
     }
     return best < 0 ? [] : [{ name: town.name, tile: best }];
   });
+}
+
+export function reachableStops(map: RoadMap, start: number, places: RoadStop[], blocked: (tile: number) => boolean) {
+  if (!map.roads[start] || blocked(start)) return [];
+  const parent = roadTree(map, start, blocked);
+  return places
+    .map((place, index) => ({ index, steps: trace(parent, place.tile).length - 1 }))
+    .filter(stop => stop.steps > 0)
+    .sort((a, b) => a.steps - b.steps);
+}
+
+export type RoadReport =
+  | { status: "open" | "disconnected" | "off-road" | "arrived"; path: number[]; closure?: undefined }
+  | { status: "closed"; path: number[]; closure: number }
+  | { status: "detour"; path: number[]; closure: number; extraSteps: number };
+
+// Search back from the destination so walking a tile only retraces the remaining route.
+export class RoadGuide {
+  private readonly normal: Int32Array;
+  private bypass?: Int32Array;
+  private hour = -1;
+
+  constructor(
+    private readonly map: RoadMap,
+    readonly goal: RoadStop
+  ) {
+    this.normal = roadTree(map, goal.tile, () => false);
+  }
+
+  from(start: number, hour: number, blocked: (tile: number) => boolean): RoadReport {
+    if (!this.map.roads[start]) return { status: "off-road", path: [] };
+    const direct = trace(this.normal, start).reverse();
+    if (!direct.length) return { status: "disconnected", path: [] };
+    const closure = direct.find(blocked);
+    if (closure === undefined) return { status: start === this.goal.tile ? "arrived" : "open", path: direct };
+    if (closure === start || blocked(this.goal.tile)) return { status: "closed", path: [], closure };
+    if (!this.bypass || this.hour !== hour) {
+      this.bypass = roadTree(this.map, this.goal.tile, blocked);
+      this.hour = hour;
+    }
+    const path = trace(this.bypass, start).reverse();
+    if (!path.length) return { status: "closed", path, closure };
+    return { status: "detour", path, closure, extraSteps: path.length - direct.length };
+  }
+}
+
+export function planJourney(
+  map: RoadMap,
+  towns: { name: string; x: number; z: number; radius: number }[],
+  crossing: number[]
+): JourneyPlan | undefined {
+  const places = roadStops(map, towns);
   const forbidden = new Set(crossing.slice(1, -1));
   const startTree = crossing.length
     ? roadTree(map, crossing[0], i => forbidden.has(i))
