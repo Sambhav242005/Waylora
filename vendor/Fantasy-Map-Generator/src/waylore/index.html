@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#182622">
     <link rel="icon" href="../images/icons/favicon-32x32.png">
-    <title>Waylore · World builder</title>
+    <title>Waylore · The living world</title>
     <link rel="stylesheet" href="./style.css">
     <script type="module" src="./main.ts"></script>
   </head>
@@ -19,7 +19,7 @@
     <header class="top">
       <div class="identity">
         <span class="emblem" aria-hidden="true"></span>
-        <div><span class="brand">Waylore</span><span class="product">World builder</span></div>
+        <div><span class="brand">Waylore</span><span class="product" id="realm-name">The living world</span></div>
       </div>
       <div class="views" aria-label="View">
         <button id="explore" type="button" aria-pressed="true">Explore</button>
@@ -27,29 +27,58 @@
         <button id="god" type="button" aria-pressed="false" disabled>God mode</button>
         <button id="atlas" type="button" aria-pressed="false">Azgaar map</button>
       </div>
-      <button id="save" class="secondary" type="button" title="Save the country map. Weather and story progress auto-save locally and have their own export." disabled>Save .map</button>
+      <div class="world-tools">
+        <button id="builder-open" type="button" class="secondary">New world</button>
+        <button id="journal-toggle" type="button" class="secondary" aria-expanded="false" aria-controls="journal">Journal</button>
+      </div>
     </header>
     <main>
-      <aside class="workbench">
+      <aside class="workbench" id="journal">
         <section class="exploration-panel">
-          <h1>Explore the living world</h1>
-          <p>Zoom from the whole island to forest paths. Weather and water keep changing as you explore.</p>
+          <h1>World journal</h1>
+          <label for="map-size">Map size · separate saves</label>
+          <select id="map-size" disabled></select>
+          <div class="atlas-links">
+            <button type="button" id="census-open" class="secondary" disabled>Settlement atlas</button>
+            <button type="button" id="tour-start" class="secondary" disabled>▶ World tour</button>
+          </div>
+          <section id="chapter" class="recipe" hidden>
+            <div class="shop-heading">
+              <h2>The rain seal</h2>
+              <button id="choices" class="secondary" type="button">Choice map</button>
+            </div>
+            <p id="chapter-goal"></p>
+            <div class="simulation-actions">
+              <button id="to-castle" class="secondary" type="button">Castle</button>
+              <button id="to-vault" class="secondary" type="button">Dungeon</button>
+            </div>
+            <p id="cart"></p>
+            <button id="pave" type="button" class="secondary" hidden></button>
+          </section>
           <label for="world-speed">World clock</label>
           <select id="world-speed">
             <option value="8">Running · 1 hour / 8 seconds</option>
             <option value="3">Fast · 1 hour / 3 seconds</option>
             <option value="0">Paused</option>
           </select>
+          <label class="director-switch"><input id="director" type="checkbox" checked> Local AI director</label>
+          <p id="director-report"></p>
+          <div id="road-planner" hidden>
+            <label for="road-destination">Road guide</label>
+            <select id="road-destination" aria-describedby="road-report"></select>
+            <p id="road-report" role="status"></p>
+          </div>
           <button id="quest-toggle" class="secondary" type="button" aria-pressed="false">Optional side quest · off</button>
         </section>
         <details class="builder-panel"><summary>Generate another world</summary>
         <form id="design">
           <h1>Generate a world</h1>
-          <label for="description">World description</label>
+          <label for="description">Story, places and dangers</label>
           <textarea id="description" name="description" rows="5" maxlength="1800" placeholder="A forested coast with rainy highlands and a river down to the sea…" required></textarea>
           <div class="examples" aria-label="Example descriptions">
             <button type="button" data-example="coast">Wooded coast</button>
             <button type="button" data-example="islands">Rainy islands</button>
+            <button type="button" data-example="forge">Clockwork siege</button>
           </div>
           <label for="seed">Seed</label>
           <div class="seed-row">
@@ -63,6 +92,8 @@
         <section id="recipe" class="recipe" aria-labelledby="world-name" hidden>
           <h2 id="world-name"></h2>
           <p id="reason"></p>
+          <p id="direction"></p>
+          <button id="save" class="secondary" type="button" title="Save the country map. Weather and story progress auto-save locally and have their own export." disabled>Save .map</button>
           <dl>
             <div><dt>Azgaar template</dt><dd id="template"></dd></div>
             <div><dt>Relief score</dt><dd id="relief"></dd></div>
@@ -115,14 +146,35 @@
         </section>
       </aside>
       <section id="stage" class="stage" data-view="explore" aria-label="Generated world">
-        <canvas id="world" tabindex="0" aria-label="Top-down terrain. Move with W A S D or arrow keys."></canvas>
+        <canvas id="world" tabindex="0" aria-label="Move with WASD or arrow keys."></canvas>
+        <p id="loading" role="status">Raising the landscape…</p>
+        <section id="postcard" hidden aria-label="Settlement tour">
+          <span id="postcard-index"></span>
+          <h2 id="postcard-name"></h2>
+          <p id="postcard-caption"></p>
+          <div>
+            <button class="secondary" id="tour-prev" aria-label="Previous settlement">←</button>
+            <button class="secondary" id="tour-play">Pause</button>
+            <button class="secondary" id="tour-next" aria-label="Next settlement">→</button>
+            <button class="secondary" id="tour-end">Exit tour</button>
+          </div>
+        </section>
         <div class="hud">
           <div class="position">
+            <div class="vitals on-foot">
+              <strong id="health">100 HP</strong>
+              <meter id="vitality" min="0" max="100" value="100" aria-label="Health"></meter>
+              <span id="shards"></span>
+            </div>
             <strong id="biome">Loading terrain</strong>
             <span id="position"></span>
             <span id="local-weather"></span>
+            <span id="performance" hidden></span>
             <strong id="objective-hud"></strong>
             <span id="movement-feedback" aria-live="polite"></span>
+            <button id="shrines" class="on-foot" type="button" title="Choose a shrine to track (H)" hidden>
+              <kbd>H</kbd> Shrines <b id="shrine-count"></b>
+            </button>
             <span id="drainage-readout" hidden></span>
           </div>
           <div id="mini" class="minimap" aria-hidden="true" hidden>
@@ -130,6 +182,25 @@
             <i id="mini-cursor"></i>
           </div>
         </div>
+        <button id="disaster" type="button" hidden></button>
+        <section class="battle on-foot" aria-label="Combat">
+          <div id="enemy" hidden></div>
+          <div id="combat-result" role="status" hidden></div>
+          <div class="battle-actions">
+            <button id="powers" type="button" title="Change powers and inspect nearby monsters (P)">
+              <small>Powers · P</small><strong id="loadout">Magic + Aura</strong>
+            </button>
+            <button id="cast" type="button" title="Sweep up close or cast at distant enemies (Space)">
+              <small>Space</small><strong id="attack-name">Sweep</strong>
+            </button>
+            <button id="slam" type="button" title="Strike the ground to stun nearby enemies (F)">
+              <small id="slam-key">F</small><strong>Slam</strong>
+            </button>
+            <button id="dodge" type="button" title="Dodge in your movement direction (Shift)">
+              <small id="dodge-key">Shift</small><strong>Dodge</strong>
+            </button>
+          </div>
+        </section>
         <div id="motion" class="motion" aria-label="Movement controls" hidden>
           <button data-key="w" type="button" aria-label="Move forward">↑</button>
           <button data-key="a" type="button" aria-label="Move left">←</button>
@@ -137,12 +208,18 @@
           <button data-key="d" type="button" aria-label="Move right">→</button>
         </div>
         <div class="travel">
-          <span class="keyboard-hint">Move with WASD or arrow keys</span>
+          <span class="keyboard-hint">WASD · Move</span>
           <span class="touch-hint">Use arrows to move</span>
           <span class="god-hint">Drag to pan · Scroll to zoom</span>
           <div>
             <button id="drainage" type="button" aria-pressed="false" hidden>Drainage</button>
+            <button id="enter-site" type="button" hidden>Enter · E</button>
+            <button id="claim-shrine" type="button" hidden>Claim blessing · E</button>
+            <button id="follow" type="button" aria-pressed="false" hidden>Walk route</button>
             <button id="interact-map" type="button" hidden>Enter shop · E</button>
+            <button id="rotate-left" class="perspective" type="button" aria-label="Turn camera left (Q)">↶ Q</button>
+            <button id="rotate-right" class="perspective" type="button" aria-label="Turn camera right (R)">R ↷</button>
+            <button id="camera" class="on-foot" type="button">2D</button>
             <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
             <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
             <button id="reset" type="button">On foot</button>
@@ -151,6 +228,79 @@
         </div>
       </section>
     </main>
+    <dialog id="shrine-guide" aria-labelledby="shrine-title">
+      <div class="shop-heading">
+        <div><span class="folio" id="blessing-count"></span><h2 id="shrine-title">Shrines of the wilds</h2></div>
+        <button class="secondary" id="shrine-close">Done · Esc</button>
+      </div>
+      <p id="shrine-hint"></p>
+      <div id="shrine-list"></div>
+      <p>Walk trail stops when a creature gives chase. Dodge with Shift as the red arrow turns gold. Each blessing stays active in this world, even when you change powers.</p>
+    </dialog>
+    <dialog id="field-guide" aria-labelledby="field-title">
+      <div class="shop-heading">
+        <div><span class="folio">Traveller’s field guide</span><h2 id="field-title">Choose your powers</h2></div>
+        <button class="secondary" id="guide-close">Done · Esc</button>
+      </div>
+      <p>Choose one or two powers. A third replaces the oldest. Space sweeps nearby enemies or casts at range. F stuns enemies on all sides. Hold a direction and tap Shift to dodge a strike.</p>
+      <div id="power-list"></div>
+      <p id="power-summary" role="status"></p>
+      <h2>Nearby creatures</h2>
+      <div id="creature-list"></div>
+    </dialog>
+    <dialog id="census" aria-labelledby="census-title">
+      <div class="shop-heading">
+        <div><span class="folio">Settlement atlas</span><h2 id="census-title"></h2></div>
+        <button class="secondary" id="census-close">Close · Esc</button>
+      </div>
+      <p id="census-summary"></p>
+      <div class="census-tools">
+        <input id="census-query" type="search" aria-label="Find settlement" placeholder="Find a city or town…">
+        <select id="census-type" aria-label="Settlement type"><option value="">All places</option><option value="City">Cities</option><option value="Town">Towns</option></select>
+        <button class="secondary" id="census-export">Save CSV</button>
+      </div>
+      <div class="ledger">
+        <table>
+          <thead><tr><th>View on map</th><th>Type</th><th>Population</th><th>Roofs</th><th>Villagers</th><th>Farms</th><th>People / roof</th></tr></thead>
+          <tbody id="census-body"></tbody>
+        </table>
+      </div>
+      <p id="census-note">Population comes from the country map. Roofs count building tiles and villagers count character markers. One roof can represent a whole neighbourhood. A dash means there are no roofs to divide by.</p>
+    </dialog>
+    <dialog id="hall" aria-labelledby="hall-title">
+      <div class="shop-heading"><h2 id="hall-title"></h2><button id="leave-hall" class="secondary" type="button">Leave · Esc</button></div>
+      <p id="hall-story"></p>
+      <canvas id="rooms" width="620" height="380" tabindex="0" aria-label="Walk with WASD or arrows, or tap a floor tile."></canvas>
+      <p id="hall-info" role="status"></p>
+      <div id="hall-actions" class="simulation-actions"></div>
+    </dialog>
+    <dialog id="branches" aria-labelledby="branch-title">
+      <div class="shop-heading"><h2 id="branch-title">The rain seal</h2><button id="close-branches" type="button" class="secondary">Close · Esc</button></div>
+      <p id="branch-progress"></p>
+      <div class="branch-tree">
+        <div class="node" data-node="vault">Dungeon vault<span>Find the blue seal</span></div>
+        <div class="fork">
+          <div class="branch">
+            <div class="node" data-node="storm">Break the seal<span>The broken sky</span></div>
+            <small>80% heavier precipitation near the vault</small>
+          </div>
+          <div class="branch">
+            <div class="node" data-node="carried">Carry the seal<span>Return to the castle</span></div>
+            <div class="fork">
+              <div class="branch">
+                <div class="node" data-node="crown">Give it to the keeper<span>The dry crown</span></div>
+                <small>60% less precipitation near the keep</small>
+              </div>
+              <div class="branch">
+                <div class="node" data-node="causeway">Spend three stones<span>The common road</span></div>
+                <small>45 cm more flood clearance on the trade road</small>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p>Gold marks your path. Each ending is permanent for this world. You can keep exploring afterward.</p>
+    </dialog>
     <dialog id="shop" aria-labelledby="shop-title">
       <div class="shop-heading"><h2 id="shop-title"></h2><button id="close-shop" class="secondary" type="button" aria-label="Leave shop">Leave · Esc</button></div>
       <canvas id="shop-scene" width="320" height="160" aria-label="Inside the shop, with shelves and a counter"></canvas>

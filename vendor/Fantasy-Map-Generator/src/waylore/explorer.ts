@@ -1,11 +1,16 @@
 import { DRAINAGE_DEFAULTS } from "./drainage";
-import { journeyGoal } from "./journey";
+import { DODGE_SECONDS, type Encounters, POWER_INFO } from "./encounters";
+import { journeyGoal, type RoadStop } from "./journey";
+import { drawOverlays } from "./overlays";
+import type { Shrine } from "./sanctuaries";
+import { FOOT_PIXELS, stride } from "./scale";
 import { SIMULATION_DEFAULTS, type WorldSimulation } from "./simulation";
 import { COLUMNS, cellAt, inside, landColor, ROWS, riverColor, type Terrain, variation } from "./terrain";
+import { Vista } from "./vista";
 import { TERRAIN_TEXELS as TEXELS } from "./waterways";
 import { weatherFront, weatherNoise } from "./weather";
 
-export const DEFAULT_TILE_PIXELS = 9; // display scale in CSS pixels (default)
+export const DEFAULT_TILE_PIXELS = FOOT_PIXELS;
 const WALK_SPEED = 12;
 const WATER = "#3d7387";
 
@@ -16,7 +21,7 @@ function newCanvas(width: number, height: number): HTMLCanvasElement {
   return canvas;
 }
 
-function paintGround(terrain: Terrain, simulation?: WorldSimulation): HTMLCanvasElement {
+function paintGround(terrain: Terrain): HTMLCanvasElement {
   const sheet = newCanvas(COLUMNS * TEXELS, ROWS * TEXELS);
   const ctx = sheet.getContext("2d")!;
   const image = ctx.createImageData(sheet.width, sheet.height);
@@ -26,20 +31,18 @@ function paintGround(terrain: Terrain, simulation?: WorldSimulation): HTMLCanvas
     for (let x = 0; x < COLUMNS; x++) {
       const i = cellAt(x, z);
       const { heights, water, roads } = terrain;
-      const h = simulation ? terrain.ground[i] : heights[i];
+      const h = terrain.ground[i];
       const east = heights[x + 1 < COLUMNS ? i + 1 : i];
       const south = heights[z + 1 < ROWS ? i + COLUMNS : i];
-      const sea = water[i] === 1 && (!simulation || simulation.ocean[i] || simulation.state.surface[i] > 0.005);
+      const sea = water[i] === 1;
       const bridge = water[i] === 2 && roads[i];
       const color = sea
         ? WATER
-        : water[i] === 1
-          ? "#b6a27b"
-          : bridge
-            ? "#bd9c62"
-            : h > 60 && terrain.biomes[i] > 3 && terrain.biomes[i] < 10 && !roads[i]
-              ? "#aeb19c"
-              : landColor(terrain, i);
+        : bridge
+          ? "#bd9c62"
+          : h > 60 && terrain.biomes[i] > 3 && terrain.biomes[i] < 10 && !roads[i]
+            ? "#aeb19c"
+            : landColor(terrain, i);
       let rgb = palette.get(color);
       if (!rgb) {
         const hex = Number.parseInt(color.slice(1), 16);
@@ -48,8 +51,7 @@ function paintGround(terrain: Terrain, simulation?: WorldSimulation): HTMLCanvas
       }
       const noise = variation(x, z, terrain.seed);
       const relief = Math.max(-11, Math.min(12, (east + south - 2 * h) * 2.8));
-      const wetSoil = simulation ? (simulation.state.soil[i] / SIMULATION_DEFAULTS.soilCapacity) * 12 : 0;
-      const tone = sea ? (h / 20) * 24 - 10 : relief + (noise - 0.5) * 13 + terrain.cuts[i] / 30 - wetSoil;
+      const tone = sea ? (h / 20) * 24 - 10 : relief + (noise - 0.5) * 13 + terrain.cuts[i] / 30;
       const dune =
         !water[i] && !roads[i] && terrain.biomes[i] === 1
           ? 9 * Math.cos(z * 0.68 + Math.sin(x * 0.13 + terrain.seed) * 2)
@@ -64,8 +66,7 @@ function paintGround(terrain: Terrain, simulation?: WorldSimulation): HTMLCanvas
           const detail = bridge ? (py === 0 ? -23 : 3) : ripple ? 12 : (wrinkle - 0.5) * (sea ? 5 : 14);
           const pixel = pixelIndex * 4;
           // Shallow streams use a muted palette and retain the relief beneath them.
-          const channelWetness = simulation ? Math.min(1, simulation.state.surface[i] / 0.03) : 1;
-          const opacity = (river === 2 ? 1 : river === 1 ? 0.68 : 0) * channelWetness;
+          const opacity = river === 2 ? 1 : river === 1 ? 0.68 : 0;
           const tint = river === 2 ? channelColor : 0x537f83;
           image.data[pixel] = (red + tone) * (1 - opacity) + (tint >> 16) * opacity + detail;
           image.data[pixel + 1] = (green + tone) * (1 - opacity) + ((tint >> 8) & 255) * opacity + detail;
@@ -81,6 +82,11 @@ function paintGround(terrain: Terrain, simulation?: WorldSimulation): HTMLCanvas
       const i = cellAt(x, z),
         px = x * TEXELS,
         py = z * TEXELS;
+      if (terrain.fields[i]) {
+        ctx.fillStyle = "#756532";
+        if (terrain.fields[i] === 1) ctx.fillRect(px, py, TEXELS, 1);
+        else ctx.fillRect(px, py, 1, TEXELS);
+      }
       if (terrain.roads[i]) {
         ctx.fillStyle = "#725c3c";
         if (!terrain.roads[i - 1]) ctx.fillRect(px, py, 1, TEXELS);
@@ -104,6 +110,50 @@ function paintGround(terrain: Terrain, simulation?: WorldSimulation): HTMLCanvas
     }
   }
   return sheet;
+}
+
+function landmarkSprite(castle: boolean) {
+  const sprite = newCanvas(32, 32);
+  const ctx = sprite.getContext("2d")!;
+  const box = (x: number, y: number, w: number, h: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+  };
+  box(1, 28, 30, 4, "#151d23a8");
+  if (castle) {
+    box(16, 0, 1, 9, "#533326");
+    box(17, 0, 8, 4, "#a8392b");
+    box(17, 0, 6, 1, "#fa9663");
+    for (const x of [9, 1, 21]) {
+      const y = x === 9 ? 7 : 14,
+        w = x === 9 ? 14 : 10;
+      box(x, y + 2, w, 28 - y, "#393139");
+      box(x + 1, y + 3, w - 2, 25 - y, "#ac947c");
+      box(x + 1, y + 3, 3, 25 - y, "#dac6a4");
+      box(x + w - 3, y + 3, 2, 25 - y, "#75655d");
+      for (let i = 0; i < w; i += 4) box(x + i, y, 2, 4, "#e8d3b3");
+      box(x, y + 4, w, 1, "#6a5651");
+      box(x + w / 2 - 1, y + 6, 2, 4, "#4a3935");
+      box(x + w / 2 - 1, y + 7, 1, 2, "#ffc867");
+    }
+    box(10, 19, 12, 10, "#c9ac8b");
+    box(10, 19, 12, 2, "#f6d7a7");
+    box(12, 24, 8, 6, "#352b2a");
+    box(14, 22, 4, 3, "#352b2a");
+    for (const x of [5, 25]) box(x, 26, 2, 4, "#a03629");
+  } else {
+    for (let i = 0; i < 6; i++) {
+      box(2 + i * 2, 24 - i * 3, 28 - i * 4, 6, "#263138");
+      box(3 + i * 2, 23 - i * 3, 26 - i * 4, 3, "#78817e");
+      box(4 + i * 2, 23 - i * 3, 7, 1, "#adbcac");
+    }
+    box(9, 19, 14, 11, "#0e131c");
+    box(12, 16, 8, 5, "#0e131c");
+    for (const x of [7, 23]) box(x, 20, 2, 8, "#55ded3");
+    for (let i = 0; i < 3; i++) box(12 - i, 26 + i * 2, 8 + i * 2, 1, "#82a9a6");
+    box(14, 11, 4, 4, "#9dffff");
+  }
+  return sprite;
 }
 
 function treeSprite(kind: number): HTMLCanvasElement {
@@ -168,7 +218,8 @@ function placeTrees(terrain: Terrain): Uint8Array {
       const tz = z + Math.floor(variation(x, z, terrain.seed - 8) * 3) - 1;
       const i = cellAt(tx, tz),
         biome = terrain.biomes[i];
-      if (terrain.water[i] || terrain.roads[i] || terrain.beaches[i] || terrain.heights[i] > 61) continue;
+      if (terrain.water[i] || terrain.roads[i] || terrain.fields[i] || terrain.beaches[i] || terrain.heights[i] > 61)
+        continue;
       if (terrain.settlements.some(town => Math.hypot(tx - town.x, tz - town.z) < town.radius + 2)) continue;
       const forest = biome >= 5 && biome <= 9;
       const density = forest
@@ -322,10 +373,12 @@ const viewportStart = (center: number, visible: number, extent: number) =>
 
 export class Explorer {
   private readonly context: CanvasRenderingContext2D;
-  private ground: HTMLCanvasElement;
+  private readonly ground: HTMLCanvasElement;
   private readonly waterLayer = newCanvas(COLUMNS, ROWS);
   private readonly previousWater = newCanvas(COLUMNS, ROWS);
-  private readonly clouds = newCanvas(64, 48);
+  private readonly clouds = newCanvas(Math.ceil(COLUMNS / 4), Math.ceil(ROWS / 4));
+  private readonly precipitation = new Uint8Array(COLUMNS * ROWS);
+  private readonly towns: Terrain["settlements"];
   private waterBlend = 1;
   private questVisible = false;
   private simulation: WorldSimulation | undefined;
@@ -353,16 +406,76 @@ export class Explorer {
   private inspected = -1;
   private walked: number[] = [];
   private routeHint: number[] = [];
+  private routeGoal?: RoadStop;
+  private routeClosure?: number;
+  private readonly landmarks = { castle: landmarkSprite(true), vault: landmarkSprite(false) };
   feedback = "";
+  private encounters?: Encounters;
+  trackedShrine?: Shrine;
+
+  populate(scene: Encounters) {
+    this.encounters = scene;
+    for (const shrine of scene.shrines) {
+      for (const i of [shrine.tile, shrine.guardian]) {
+        this.trees[i] = 0;
+        for (const d of [1, -1, COLUMNS, -COLUMNS]) {
+          if (Math.abs(((i + d) % COLUMNS) - (i % COLUMNS)) <= 1) this.trees[i + d] = 0;
+        }
+      }
+    }
+  }
+  private vista?: Vista;
+  private perspective = false;
+  private steps = 0;
+  heading = Math.PI;
+
+  get in3D() {
+    return this.perspective && !this.god;
+  }
+  get bearing() {
+    return this.in3D ? (this.vista?.direction ?? 0) : 0;
+  }
+
+  setPerspective(enabled: boolean) {
+    if (enabled && !this.vista) {
+      try {
+        this.vista = new Vista(this.terrain, this.trees);
+        this.canvas.before(this.vista.canvas);
+      } catch (error) {
+        console.warn("Using the overhead camera", error);
+        this.feedback = "3D needs WebGL 2. You can keep playing overhead.";
+        return;
+      }
+    }
+    this.perspective = enabled;
+    if (this.vista) this.vista.canvas.hidden = !this.in3D;
+    this.previous = "";
+  }
+
+  rotate(side: number) {
+    if (this.in3D) this.vista?.rotate(side);
+  }
+
+  dispose() {
+    this.vista?.dispose();
+  }
+
+  inspectDisaster() {
+    const tile = this.simulation?.state.disaster?.origin;
+    if (tile === undefined) return;
+    this.god = { x: (tile % COLUMNS) + 0.5, z: Math.floor(tile / COLUMNS) + 0.5, scale: 19, drainage: false };
+    this.inspected = tile;
+  }
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly terrain: Terrain
   ) {
-    const context = canvas.getContext("2d", { alpha: false });
+    const context = canvas.getContext("2d");
     if (!context) throw Error("The browser could not open a 2D canvas.");
     this.context = context;
     this.ground = paintGround(terrain);
+    this.towns = [...terrain.settlements].sort((a, b) => Number(b.capital) - Number(a.capital));
     this.trees = placeTrees(terrain);
     this.start = chooseSpawn(terrain, this.trees);
     // Prefer a representative interior tile near a settled road when available.
@@ -407,8 +520,10 @@ export class Explorer {
     return tiles;
   }
 
-  showRoute(path: number[]): void {
+  showRoute(path: number[], goal?: RoadStop, closure?: number): void {
     this.routeHint = path;
+    this.routeGoal = goal;
+    this.routeClosure = closure;
     this.previous = "";
   }
 
@@ -458,23 +573,45 @@ export class Explorer {
     previous.drawImage(this.waterLayer, 0, 0);
     this.waterBlend = first ? 1 : 0;
     this.simulation = simulation;
-    this.ground = paintGround(this.terrain, simulation);
+    this.precipitation.fill(0);
+    const cloudContext = this.clouds.getContext("2d")!;
+    const cloud = cloudContext.createImageData(this.clouds.width, this.clouds.height);
+    if (simulation.state.weather !== "dry") {
+      for (let i = 0; i < cloud.data.length / 4; i++) {
+        const x = (i % this.clouds.width) * 4 + 2,
+          z = Math.floor(i / this.clouds.width) * 4 + 2;
+        const cover = weatherFront(x, z, simulation.state.hour, this.terrain.seed);
+        const edge = weatherNoise(x / 11, z / 13, this.terrain.seed + 63);
+        cloud.data.set([14, 25, 31, Math.max(0, cover + edge * 0.16 - 0.4) * 95], 4 * i);
+      }
+    }
+    cloudContext.putImageData(cloud, 0, 0);
     const ctx = this.waterLayer.getContext("2d")!;
     const image = ctx.createImageData(COLUMNS, ROWS);
     for (let i = 0; i < simulation.state.surface.length; i++) {
       if (simulation.ocean[i]) continue;
       const water = simulation.state.surface[i];
       const flood = simulation.floodDepth(i);
-      if (water < 0.005 && simulation.state.snow[i] < 0.002) continue;
       const p = i * 4;
+      if (water < 0.005 && simulation.state.snow[i] < 0.002) {
+        const soil = simulation.state.soil[i];
+        if (this.terrain.water[i] && !this.terrain.roads[i]) {
+          image.data.set([182, 162, 123, 230], p);
+        } else if (this.terrain.fields[i]) {
+          image.data.set(soil < 0.025 ? [155, 104, 74, 100] : [60, 120, 52, Math.min(120, soil * 950)], p);
+        } else image.data[p + 3] = (soil / SIMULATION_DEFAULTS.soilCapacity) * 25;
+        continue;
+      }
       const snowy = simulation.state.snow[i] > water;
-      image.data[p] = snowy ? 225 : simulation.blocked(i) && this.terrain.roads[i] ? 178 : 56;
-      image.data[p + 1] = snowy ? 237 : simulation.blocked(i) && this.terrain.roads[i] ? 91 : 146;
-      image.data[p + 2] = snowy ? 239 : simulation.blocked(i) && this.terrain.roads[i] ? 64 : 173;
+      image.data[p] = snowy ? 225 : simulation.flooded(i) && this.terrain.roads[i] ? 178 : 56;
+      image.data[p + 1] = snowy ? 237 : simulation.flooded(i) && this.terrain.roads[i] ? 91 : 146;
+      image.data[p + 2] = snowy ? 239 : simulation.flooded(i) && this.terrain.roads[i] ? 64 : 173;
       image.data[p + 3] = snowy ? 180 : Math.min(205, 35 + Math.max(water, flood) * 350);
     }
     ctx.putImageData(image, 0, 0);
-    this.hasFlooding = simulation.state.floodedRoads > 0 || simulation.state.surface.some((_, i) => !simulation.ocean[i] && simulation.floodDepth(i) > 0.02);
+    this.hasFlooding =
+      simulation.state.floodedRoads > 0 ||
+      simulation.state.surface.some((_, i) => !simulation.ocean[i] && simulation.floodDepth(i) > 0.02);
     this.previous = "";
   }
 
@@ -496,7 +633,7 @@ export class Explorer {
     let target = -1,
       distance = Infinity;
     for (let i = 0; i < this.terrain.roads.length; i++) {
-      if (!this.terrain.roads[i] || !this.simulation.blocked(i)) continue;
+      if (!this.terrain.roads[i] || !this.simulation.flooded(i)) continue;
       const next = Math.hypot((i % COLUMNS) - this.x, Math.floor(i / COLUMNS) - this.z);
       if (next < distance) {
         target = i;
@@ -526,17 +663,32 @@ export class Explorer {
   }
 
   zoom(step: number): number {
-    if (this.god) {
-      this.god.scale = clamp(this.god.scale * 1.35 ** step, 0.35, 14);
-      return this.god.scale;
+    if (this.in3D) {
+      this.vista?.zoom(step);
+      return this.scale;
     }
-    this.scale = clamp(this.scale * 1.25 ** step, 0.45, 12);
-    return this.scale;
+    const fit = Math.min(this.canvas.clientWidth / COLUMNS, this.canvas.clientHeight / ROWS);
+    const scale = clamp(this.tileScale * 1.3 ** step, Math.max(0.1, Math.min(fit, 0.45)), 96);
+    if (this.god) this.god.scale = scale;
+    else this.scale = scale;
+    return scale;
   }
 
   setGodMode(enabled: boolean): void {
     if (enabled) this.god ??= { x: this.x, z: this.z, scale: this.scale, drainage: false };
     else this.god = undefined;
+    this.previous = "";
+    if (this.vista) this.vista.canvas.hidden = !this.in3D;
+    this.inspected = -1;
+  }
+
+  frameTown(x: number, z: number, progress: number): void {
+    if (!this.god) return;
+    const scale = clamp(this.canvas.clientWidth / 30, 15, 38) * (0.9 + progress * 0.2);
+    this.god.x = x;
+    this.god.z = Math.min(ROWS - 0.5, z + Math.min(3, 70 / scale));
+    this.god.scale = scale;
+    this.god.drainage = false;
     this.inspected = -1;
   }
 
@@ -634,28 +786,38 @@ export class Explorer {
     if (!inside(x, z)) return "World boundary";
     const i = cellAt(x, z),
       previous = cellAt(this.x, this.z);
+    if (i === previous) return "";
     const { water, roads, heights } = this.terrain;
     const ground = this.simulation ? this.terrain.ground : heights;
     const dryBed = Boolean(this.simulation && !this.simulation.ocean[i] && this.simulation.state.surface[i] < 0.005);
     if (water[i] === 1 && !dryBed) return "Deep water — follow a road crossing";
     if (water[i] === 2 && !roads[i] && !dryBed) return "River channel — find a bridge";
-    if (this.trees[i]) return "Tree ahead — move around it";
     if (this.terrain.buildings[i]) return "Building ahead — use the marked entrance";
-    if (this.simulation?.blocked(i) && this.simulation.floodDepth(i) >= this.simulation.floodDepth(previous))
-      return "Floodwater blocks this way";
+    if (this.simulation && !this.simulation.canStep(previous, i))
+      return this.simulation.dangerAt(i) ? "Danger ahead — skirt the marked ground" : "Floodwater blocks this way";
     if (Math.abs(ground[previous] - ground[i]) > 6) return "Steep ground — follow the road";
     return "";
   }
 
-  draw(dt: number, forwards: number, sideways: number, width: number, height: number): void {
+  draw(dt: number, forwards: number, sideways: number, width: number, height: number, dodgeSeconds = 0): void {
     this.weatherFrame += dt;
     this.waterBlend = Math.min(1, this.waterBlend + dt / 1.4); // visual interpolation only (default)
     const time = dt / Math.max(1, Math.hypot(forwards, sideways));
+    const oldX = this.x,
+      oldZ = this.z;
     if (this.god) {
       this.pan(sideways * time * 255, -forwards * time * 255); // camera speed in pixels/sec (default)
     } else {
-      const x = this.x + sideways * WALK_SPEED * time,
-        z = this.z - forwards * WALK_SPEED * time;
+      const speed = this.in3D ? 3.45 : Math.min(WALK_SPEED, 210 / this.scale);
+      let step = speed * time;
+      if (dodgeSeconds && this.encounters) {
+        this.heading = this.encounters.dodgeHeading;
+        sideways = Math.sin(this.heading);
+        forwards = -Math.cos(this.heading);
+        step = (1.9 * dodgeSeconds) / DODGE_SECONDS;
+      } else if (forwards || sideways) this.heading = Math.atan2(sideways, -forwards);
+      const x = this.x + sideways * step,
+        z = this.z - forwards * step;
       this.feedback = "";
       const horizontal = sideways ? this.obstruction(x, this.z) : "";
       const before = cellAt(this.x, this.z);
@@ -669,14 +831,14 @@ export class Explorer {
       if (cellAt(this.x, this.z) !== middle) this.walked.push(cellAt(this.x, this.z));
       if (forwards) this.facing = Number(forwards > 0);
     }
+    const distance = Math.hypot(this.x - oldX, this.z - oldZ);
+    this.steps += stride(distance);
     const camera = this.god ?? { x: this.x, z: this.z, scale: this.scale };
     const scale = camera.scale;
     const centerWeather = this.simulation?.weatherAt(cellAt(camera.x, camera.z));
     const isStorm = (centerWeather?.rain ?? 0) >= 0.012;
-    const animFrame =
-      centerWeather?.rain || isStorm || this.hasFlooding
-        ? Math.floor(this.weatherFrame * 16)
-        : Math.floor(this.weatherFrame * 4);
+    const animationRate = !this.god && scale >= 3 ? 30 : centerWeather?.rain || this.hasFlooding ? 16 : 4;
+    const animFrame = Math.floor(this.weatherFrame * animationRate);
     const state = [
       camera.x,
       camera.z,
@@ -688,7 +850,7 @@ export class Explorer {
       this.inspected,
       animFrame
     ].join(",");
-    if (state === this.previous) return;
+    if (!this.in3D && state === this.previous) return;
     this.previous = state;
 
     const dpr = Math.min(devicePixelRatio, 2);
@@ -705,13 +867,47 @@ export class Explorer {
     const ctx = this.context;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
+    if (this.in3D && this.vista && this.simulation && this.encounters) {
+      ctx.clearRect(0, 0, width, height);
+      try {
+        this.vista.draw(
+          {
+            x: this.x,
+            z: this.z,
+            heading: this.heading,
+            moving: distance > 0,
+            steps: this.steps,
+            time: this.weatherFrame,
+            dt,
+            width,
+            height,
+            simulation: this.simulation,
+            encounters: this.encounters,
+            trackedShrine: this.trackedShrine,
+            route: this.routeHint,
+            goal: this.routeGoal,
+            quest: this.questVisible
+          },
+          ctx
+        );
+        return;
+      } catch (error) {
+        console.warn("3D unavailable", error);
+        this.setPerspective(false);
+        this.dispose();
+        this.vista = undefined;
+        this.feedback = "3D unavailable. Switched to the overhead view.";
+      }
+    }
     ctx.fillStyle = WATER;
     ctx.fillRect(0, 0, width, height);
     const ground = this.god?.drainage && this.drainageGround ? this.drainageGround : this.ground;
     ctx.drawImage(ground, originX, originY, COLUMNS * scale, ROWS * scale);
     if (this.simulation) {
-      ctx.globalAlpha = 1 - this.waterBlend;
-      ctx.drawImage(this.previousWater, originX, originY, COLUMNS * scale, ROWS * scale);
+      if (this.waterBlend < 1) {
+        ctx.globalAlpha = 1 - this.waterBlend;
+        ctx.drawImage(this.previousWater, originX, originY, COLUMNS * scale, ROWS * scale);
+      }
       ctx.globalAlpha = this.waterBlend;
       ctx.drawImage(this.waterLayer, originX, originY, COLUMNS * scale, ROWS * scale);
       ctx.globalAlpha = 1;
@@ -723,9 +919,9 @@ export class Explorer {
         for (let r = minRow; r <= maxRow; r++) {
           for (let c = minCol; c <= maxCol; c++) {
             const tile = cellAt(c, r);
+            if (variation(c, r, this.terrain.seed) > (scale < 3 ? 0.012 : 0.06)) continue;
             const depth = this.simulation.floodDepth(tile);
             if (depth <= 0.015 && !this.terrain.water[tile]) continue;
-            if (variation(c, r, this.terrain.seed) > (scale < 3 ? 0.012 : 0.06)) continue;
             const next = this.terrain.drainage.downstream[tile];
             const dx = next >= 0 ? Math.max(-1, Math.min(1, (next % COLUMNS) - c)) : 1;
             const dy = next >= 0 ? Math.max(-1, Math.min(1, Math.floor(next / COLUMNS) - r)) : 0;
@@ -746,7 +942,20 @@ export class Explorer {
       this.drawFlowPath(originX, originY, scale);
       return;
     }
-    if (this.questVisible && this.routeHint.length) {
+    const chapter = this.simulation?.state.realm,
+      plan = this.simulation?.map.journey;
+    if (chapter && plan) {
+      const blocks = chapter.seal === "causeway" ? plan.path : chapter.paving;
+      for (const tile of blocks) {
+        const x = originX + (tile % COLUMNS) * scale,
+          y = originY + Math.floor(tile / COLUMNS) * scale;
+        ctx.fillStyle = "#465154";
+        ctx.fillRect(x, y, scale, scale);
+        ctx.fillStyle = "#bacbc8";
+        ctx.fillRect(x, y, scale * 0.88, scale * 0.72);
+      }
+    }
+    if (this.routeHint.length > 1) {
       ctx.beginPath();
       this.routeHint.forEach((tile, index) => {
         const x = originX + ((tile % COLUMNS) + 0.5) * scale,
@@ -754,30 +963,43 @@ export class Explorer {
         if (index) ctx.lineTo(x, y);
         else ctx.moveTo(x, y);
       });
-      ctx.strokeStyle = "#ffe59b";
+      ctx.strokeStyle = "#342e1dbf";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.strokeStyle = this.trackedShrine ? POWER_INFO[this.trackedShrine.power].color : "#ffe59b";
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 4]);
       ctx.stroke();
       ctx.setLineDash([]);
     }
 
+    const figure = clamp(scale * 0.18, 2.8, 16);
     const drawHero = () => {
       const px = Math.round(originX + this.x * scale),
         py = Math.round(originY + this.z * scale);
       ctx.fillStyle = "#243723a0";
-      ctx.fillRect(px - scale, py - scale * 0.2, scale * 2, scale * 0.65);
-      ctx.drawImage(this.hero[this.facing], px - scale * 1.65, py - scale * 3.75, scale * 3.3, scale * 3.85);
+      ctx.fillRect(px - figure, py - figure * 0.2, figure * 2, figure * 0.65);
+      const sway = distance > 0 ? Math.sin(this.steps) : 0;
+      const strike = this.encounters?.cast ?? this.encounters?.wave;
+      const lift = strike ? 0.85 * Math.sin((Math.PI * strike.time) / strike.duration) : Math.abs(sway) * 0.42;
+      ctx.save();
+      ctx.translate(px, py - figure * lift);
+      ctx.rotate(sway * 0.13);
+      ctx.drawImage(this.hero[this.facing], -figure * 1.65, -figure * 3.75, figure * 3.3, figure * 3.85);
+      ctx.restore();
       ctx.strokeStyle = "#eaf8c4";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.ellipse(px, py + scale * 0.2, scale * 1.2, scale * 0.45, 0, 0, Math.PI * 2);
+      ctx.ellipse(px, py + figure * 0.2, figure * 1.2, figure * 0.45, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.font = "bold 11px system-ui";
       ctx.textAlign = "center";
       ctx.fillStyle = "#f5ffdf";
-      ctx.fillText("YOU", px, py - scale * 4.1);
+      ctx.fillText("YOU", px, py - figure * (lift + 4.1));
     };
-    let heroDrawn = Boolean(this.god);
+    const sites = this.simulation?.realm;
+    const showLandmarks = Boolean(sites && plan && chapter && !this.questVisible);
+    let heroDrawn = Boolean(this.god) || showLandmarks;
     for (let row = Math.max(0, Math.floor(top) - 1); row < Math.min(ROWS, top + height / scale + 6); row++) {
       if (!heroDrawn && row + 0.5 >= this.z) {
         drawHero();
@@ -785,14 +1007,22 @@ export class Explorer {
       }
       for (let col = Math.max(0, Math.floor(left) - 3); col < Math.min(COLUMNS, left + width / scale + 3); col++) {
         const tile = cellAt(col, row),
-          resident = this.simulation?.blocked(tile) ? 0 : this.terrain.residents[tile];
-        if (resident && scale >= 3 && (this.god || tile !== cellAt(this.x, this.z))) {
+          resident = this.terrain.residents[tile];
+        if (scale >= 14 && this.terrain.buildings[tile]) {
+          this.drawHouse(tile, originX + col * scale, originY + row * scale, scale);
+        }
+        if (
+          resident &&
+          scale >= 3 &&
+          !this.simulation?.blocked(tile) &&
+          (this.god || tile !== cellAt(this.x, this.z))
+        ) {
           ctx.drawImage(
             this.villagers[resident - 1],
-            originX + (col - 0.45) * scale,
-            originY + (row - 1.6) * scale,
-            scale * 2,
-            scale * 2.5
+            originX + (col + 0.5) * scale - figure * 1.36,
+            originY + (row + 0.85) * scale - figure * (3.2 + 0.15 * Math.sin(this.weatherFrame * 3 + tile)),
+            figure * 2.72,
+            figure * 3.2
           );
         }
         const tree = this.trees[tile];
@@ -800,34 +1030,23 @@ export class Explorer {
         const px = originX + (col + 0.5) * scale,
           py = originY + (row + 0.5) * scale;
         const front = row + 0.5 - this.z;
-        const coversPlayer = front >= 0 && front < 4.2 && Math.abs(col + 0.5 - this.x) < 3.6;
-        if (coversPlayer) ctx.globalAlpha = 0.55;
-        const sway = Math.sin(this.weatherFrame * (isStorm ? 4 : 1.3) + col * 0.21 + row * 0.16) * scale * (isStorm ? 0.16 : 0.035);
-        ctx.drawImage(this.sprites[tree - 1], px - scale * 2 + sway, py - scale * 4.25, scale * 4, scale * 4.8);
+        const coversPlayer = !this.god && front >= -1 && front < 4.2 && Math.abs(col + 0.5 - this.x) < 2.4;
+        if (coversPlayer) ctx.globalAlpha = 0.28;
+        const sway =
+          Math.sin(this.weatherFrame * (isStorm ? 4 : 1.3) + col * 0.21 + row * 0.16) *
+          scale *
+          (isStorm ? 0.16 : 0.035);
+        const crown = scale * (1.24 + variation(tile, 8, this.terrain.seed) * 0.57);
+        ctx.drawImage(this.sprites[tree - 1], px - crown * 0.5 + sway, py - crown * 1.06, crown, crown * 1.2);
         if (coversPlayer) ctx.globalAlpha = 1;
       }
     }
     if (!heroDrawn) drawHero();
     if (this.simulation) {
-      // Terrain-anchored cloud field, not oval stamps or groundwater markers.
-      const cloudContext = this.clouds.getContext("2d")!;
-      const cloudImage = cloudContext.createImageData(this.clouds.width, this.clouds.height);
-      for (let y = 0; y < this.clouds.height; y++) {
-        for (let x = 0; x < this.clouds.width; x++) {
-          const wx = left + (x / this.clouds.width) * width / scale;
-          const wz = top + (y / this.clouds.height) * height / scale;
-          const cover = weatherFront(wx, wz, this.simulation.state.hour + this.weatherFrame / 60, this.terrain.seed);
-          const edge = weatherNoise(wx / 11, wz / 13, this.terrain.seed + 63);
-          const p = (y * this.clouds.width + x) * 4;
-          cloudImage.data[p] = 14; cloudImage.data[p + 1] = 25; cloudImage.data[p + 2] = 31;
-          cloudImage.data[p + 3] = this.simulation.state.weather === "dry" ? 0 : Math.max(0, cover + edge * 0.16 - 0.4) * 95;
-        }
-      }
-      cloudContext.putImageData(cloudImage, 0, 0);
       ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(this.clouds, 0, 0, width, height);
+      ctx.drawImage(this.clouds, originX, originY, COLUMNS * scale, ROWS * scale);
       ctx.imageSmoothingEnabled = false;
-      const daylight = Math.max(0, Math.sin((this.simulation.state.hour % 24 - 6) * Math.PI / 12));
+      const daylight = Math.max(0, Math.sin((((this.simulation.state.hour % 24) - 6) * Math.PI) / 12));
       ctx.fillStyle = `rgba(12, 21, 40, ${(0.14 * (1 - daylight)).toFixed(3)})`;
       ctx.fillRect(0, 0, width, height);
 
@@ -840,9 +1059,12 @@ export class Explorer {
         const boltX = width * (0.3 + weatherNoise(strike, 0, this.terrain.seed) * 0.4);
         for (let i = 0; i < 7; i++) {
           const bx = boltX + (weatherNoise(strike, i, 67) - 0.5) * 65;
-          if (!i) ctx.moveTo(bx, 0); else ctx.lineTo(bx, i * height / 14);
+          if (!i) ctx.moveTo(bx, 0);
+          else ctx.lineTo(bx, (i * height) / 14);
         }
-        ctx.strokeStyle = "#e9f4fc"; ctx.lineWidth = 2; ctx.stroke();
+        ctx.strokeStyle = "#e9f4fc";
+        ctx.lineWidth = 2;
+        ctx.stroke();
       }
 
       // Animated rain / storm / snow particles
@@ -860,11 +1082,15 @@ export class Explorer {
           const x = left + (px + driftX) / scale,
             z = top + (py + driftY) / scale;
           if (!inside(x, z)) continue;
-          const weather = this.simulation.weatherAt(cellAt(x, z));
-          if (!weather.rain) continue;
+          const tile = cellAt(x, z);
+          if (!this.precipitation[tile]) {
+            const weather = this.simulation.weatherAt(tile);
+            this.precipitation[tile] = !weather.rain ? 1 : weather.temperature < 0 ? 2 : 3;
+          }
+          if (this.precipitation[tile] === 1) continue;
           const sx = px + ((py * 7) % 13) - driftX;
           const sy = py + driftY;
-          if (weather.temperature < 0) {
+          if (this.precipitation[tile] === 2) {
             ctx.moveTo(sx, sy);
             ctx.lineTo(sx + 2, sy + 2);
           } else {
@@ -874,6 +1100,31 @@ export class Explorer {
         }
       }
       ctx.stroke();
+    }
+    if (sites && plan && chapter && !this.questVisible) {
+      for (const hall of [sites.castle, sites.vault]) {
+        const x = originX + ((hall.tile % COLUMNS) + 0.5) * scale,
+          y = originY + (Math.floor(hall.tile / COLUMNS) + 0.5) * scale;
+        const size = clamp(scale * (hall.site === "castle" ? 4.5 : 3), 23, 200);
+        ctx.drawImage(
+          this.landmarks[hall.site],
+          Math.round(x - size / 2),
+          Math.round(y - size - scale * 0.6),
+          size,
+          size
+        );
+      }
+      const tile = plan.path[chapter.cart];
+      const x = originX + ((tile % COLUMNS) + 0.5) * scale,
+        y = originY + (Math.floor(tile / COLUMNS) + 0.5) * scale;
+      const size = clamp(scale, 4, 11);
+      ctx.fillStyle = "#362617";
+      ctx.fillRect(x - size, y - size, 2 * size, size * 1.5);
+      ctx.fillStyle = chapter.waiting ? "#f5794e" : "#f4cf7a";
+      ctx.fillRect(x - size * 0.8, y - size * 1.2, 1.6 * size, size);
+      ctx.fillStyle = "#382519";
+      for (const dx of [-0.7, 0.3]) ctx.fillRect(x + dx * size, y, 0.4 * size, 0.8 * size);
+      if (!this.god) drawHero();
     }
     if (this.simulation && this.questVisible) {
       const courier = this.simulation.state.courier;
@@ -894,7 +1145,7 @@ export class Explorer {
           const label = journey.phase === "carrying" ? "HEALER · E" : "APOTHECARY · E";
           ctx.strokeText(label, x, y - scale * 6.5);
           ctx.fillText(label, x, y - scale * 6.5);
-          ctx.drawImage(this.villagers[2], x + scale, y - scale * 2.5, scale * 2, scale * 2.5);
+          ctx.drawImage(this.villagers[2], x + scale, y - figure * 3, figure * 2.6, figure * 3);
         }
       }
     }
@@ -902,7 +1153,52 @@ export class Explorer {
     ctx.textAlign = "center";
     ctx.lineWidth = 3;
     const labels: { x: number; y: number; width: number }[] = [];
-    for (const town of [...this.terrain.settlements].sort((a, b) => Number(b.capital) - Number(a.capital))) {
+    if (sites && !this.questVisible) {
+      for (const hall of [sites.castle, sites.vault]) {
+        const x = originX + ((hall.tile % COLUMNS) + 0.5) * scale,
+          y = originY + (Math.floor(hall.tile / COLUMNS) + 0.5) * scale;
+        if (scale >= 3 || this.routeGoal?.tile === hall.tile) {
+          ctx.strokeStyle = "#191f24";
+          ctx.fillStyle = hall.site === "castle" ? "#ffdda4" : "#abfff0";
+          const labelY =
+            y -
+            Math.max(clamp(scale * (hall.site === "castle" ? 4.5 : 3), 23, 200) + scale * 0.6 + 5, figure * 4.1 + 22);
+          ctx.strokeText(hall.name, x, labelY);
+          ctx.fillText(hall.name, x, labelY);
+        }
+        labels.push({ x, y, width: ctx.measureText(hall.name).width });
+      }
+    }
+    if (this.routeClosure !== undefined) {
+      const x = originX + ((this.routeClosure % COLUMNS) + 0.5) * scale,
+        y = originY + (Math.floor(this.routeClosure / COLUMNS) + 0.5) * scale;
+      ctx.strokeStyle = "#54271e";
+      ctx.fillStyle = "#ffb193";
+      ctx.strokeText("✕", x, y + 4);
+      ctx.fillText("✕", x, y + 4);
+    }
+    if (this.routeGoal && !this.questVisible) {
+      const { tile, name } = this.routeGoal;
+      const x = originX + ((tile % COLUMNS) + 0.5) * scale,
+        y = originY + (Math.floor(tile / COLUMNS) + 0.5) * scale;
+      ctx.strokeStyle = "#342e1d";
+      ctx.fillStyle = "#fff0af";
+      ctx.beginPath();
+      ctx.arc(x, y, 7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = ctx.fillStyle;
+      ctx.stroke();
+      ctx.strokeStyle = "#342e1d";
+      ctx.lineWidth = 3;
+      if (tile !== sites?.castle.tile && tile !== sites?.vault.tile) {
+        ctx.strokeText(name, x, y - 14);
+        ctx.fillText(name, x, y - 14);
+      }
+      labels.push({ x, y, width: ctx.measureText(name).width });
+    }
+    for (const town of this.towns) {
+      if (this.god && scale >= 14 && Math.abs(town.x - this.god.x) < 0.5 && Math.abs(town.z - this.god.z) < 4) continue;
       if (scale < 3 && !town.capital) continue; // Show regional centers at world scale (default).
       const x = originX + town.x * scale,
         y = originY + town.z * scale;
@@ -923,6 +1219,76 @@ export class Explorer {
       ctx.fillText(label, x, y - 10);
       labels.push({ x, y, width: labelWidth });
     }
+    if (this.simulation && this.encounters)
+      drawOverlays(
+        ctx,
+        this.simulation,
+        this.encounters,
+        originX,
+        originY,
+        scale,
+        this.weatherFrame,
+        this.god ? undefined : this.position(),
+        this.trackedShrine
+      );
+  }
+
+  private drawHouse(tile: number, x: number, y: number, size: number) {
+    const ctx = this.context;
+    const n = variation(tile, 1, this.terrain.seed);
+    const hour = (this.simulation?.state.hour ?? 12) % 24;
+    const light = hour < 6 || hour >= 18;
+    const city = this.terrain.buildings[tile] === 2;
+    const style = Math.floor(n * 6);
+    const twoFloors = city || style === 2 || style === 4;
+    const extra = twoFloors ? 9 : 0;
+    const roof = ["#914633", "#506478", "#a56630", "#397368", "#6f4051", "#966a46"][style];
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(size / 16, size / 16);
+    ctx.fillStyle = "#473229";
+    ctx.fillRect(0, 2 - extra, 16, 14 + extra);
+    ctx.fillStyle = ["#d8a877", "#eedbbc", "#ddaa7d", "#f3d0a0"][Math.floor(variation(tile, 7, this.terrain.seed) * 4)];
+    ctx.fillRect(1, 3 - extra, 14, 12 + extra);
+    ctx.fillStyle = "#473229";
+    ctx.fillRect(6, 6, 4, 10);
+    if (twoFloors) ctx.fillRect(0, 2, 16, 1);
+    for (const dx of [2, 11]) {
+      for (let dy = 5; dy >= 5 - extra; dy -= 9) {
+        ctx.fillStyle = "#4d342e";
+        ctx.fillRect(dx - 0.5, dy - 0.5, 4, 5);
+        ctx.fillStyle = light ? "#ffda7f" : "#435054";
+        ctx.fillRect(dx, dy, 3, 3);
+      }
+    }
+    const pitched = style === 2 || style === 4;
+    for (let row = 0; row < 8; row++) {
+      const edge = pitched ? row * 0.92 : Math.floor(row * 0.29);
+      ctx.fillStyle = row === 0 ? "#453032" : roof;
+      ctx.fillRect(edge - 0.5, 2 - extra - row, 17 - 2 * edge, 1);
+      ctx.fillStyle = row === 7 ? "#ffe9bb82" : "#351e1640";
+      if (row % 2 === 1) ctx.fillRect(edge, 2 - extra - row, 16 - 2 * edge, 0.6);
+    }
+    if (style === 1 || style === 3) {
+      for (let j = 0; j < 7; j++) {
+        ctx.fillStyle = j % 2 === 0 ? roof : "#fce3af";
+        ctx.fillRect(1 + j * 2, 2, 2, 4);
+      }
+    }
+    const chimney = n > 0.5 ? 3 : 11;
+    ctx.translate(0, -extra - 4);
+    ctx.fillStyle = "#554239";
+    ctx.fillRect(chimney, -5, 3, 6);
+    ctx.fillStyle = "#beb6a3";
+    ctx.fillRect(chimney - 1, -5, 5, 1);
+    if (light && n > 0.35) {
+      for (let i = 0; i < 4; i++) {
+        const t = (this.weatherFrame * 0.4 + i / 4 + n) % 1;
+        ctx.fillStyle = `rgba(231,227,211,${(1 - t) * 0.48})`;
+        ctx.fillRect(chimney + Math.sin(t * 6 + n * 5) + t * 4, -7 - t * 12, 2 + t * 2, 2 + t * 2);
+      }
+    }
+    ctx.restore();
   }
 
   private drawFlowPath(originX: number, originY: number, scale: number): void {
