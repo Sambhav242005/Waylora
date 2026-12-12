@@ -5,7 +5,10 @@ import { WAYLORE_SETTLEMENT_DEFAULTS } from "@/services/waylore-generation";
 import type { GridGraph } from "@/types/grid-graph";
 import type { PackedGraph } from "@/types/packed-graph";
 import { SEA_LEVEL } from "@/utils/height-utils";
+import type { Hazard } from "./disasters";
 import { DRAINAGE_DEFAULTS, type Drainage, drainTerrain } from "./drainage";
+import type { Discipline } from "./encounters";
+import { layStreets } from "./streets";
 import { findRiverValley, rasterWaterways, type Valley, WATERWAY_DEFAULTS } from "./waterways";
 
 export interface NativeMap {
@@ -14,12 +17,24 @@ export interface NativeMap {
   Grid: typeof Grid;
   Pack: typeof Pack;
   Rivers: typeof Rivers;
-  options: { map: { seed: string; viewOnly?: boolean; graph: { width: number; height: number } } };
+  options: {
+    map: {
+      seed: string;
+      viewOnly?: boolean;
+      graph: { width: number; height: number };
+      units?: { population: { scale: number; urbanization: { rate: number } } };
+    };
+  };
   Services: { Save: { prepareMapData(): Promise<string> } };
 }
 
-export const COLUMNS = 612; // finer explorer resolution (default)
-export const ROWS = 408;
+// Grid dimensions stay fixed for the lifetime of the terrain, renderer and save.
+export const MAP_SIZES = {
+  large: { columns: 918, rows: 612 },
+  classic: { columns: 612, rows: 408 }
+};
+export const mapSize = new URLSearchParams(globalThis.location?.search).get("size") === "classic" ? "classic" : "large";
+export const { columns: COLUMNS, rows: ROWS } = MAP_SIZES[mapSize];
 
 const surfaceColors = [
   "#478f9c",
@@ -40,8 +55,37 @@ const sandColor = "#c7aa77";
 const roadColor = "#b09a6e";
 export const riverColor = "#499ca5";
 
+export interface WorldDirection {
+  layout: "market" | "citadel" | "hamlet";
+  dominant: Discipline;
+  threat: "low" | "normal" | "high";
+  hazard: Hazard;
+}
+
+export function defaultDirection(seed: number): WorldDirection {
+  return {
+    layout: "market",
+    dominant: seed % 2 ? "Summoning" : "Magic",
+    threat: "normal",
+    hazard: seed % 2 ? "landslide" : "wildfire"
+  };
+}
+
+export interface SettlementCount {
+  id: number;
+  name: string;
+  type: "City" | "Town";
+  x: number;
+  z: number;
+  population: number;
+  roofs: number;
+  villagers: number;
+  farms: number;
+}
+
 export interface Terrain {
   seed: number;
+  direction?: WorldDirection;
   heights: Float32Array;
   ground: Float32Array;
   precipitation: Uint8Array;
@@ -59,6 +103,8 @@ export interface Terrain {
   settlements: { name: string; x: number; z: number; capital: boolean; radius: number }[];
   buildings: Uint8Array;
   residents: Uint8Array;
+  fields: Uint8Array;
+  census: SettlementCount[];
 }
 
 export const cellAt = (x: number, z: number) => Math.floor(z) * COLUMNS + Math.floor(x);
@@ -71,7 +117,7 @@ export function variation(x: number, z: number, seed: number): number {
   return ((n ^ (n >>> 13)) >>> 0) / 0x100000000;
 }
 
-export function sampleNativeWorld(native: NativeMap, refineValley = true): Terrain {
+export function sampleNativeWorld(native: NativeMap, refineValley = true, direction?: WorldDirection): Terrain {
   const { width, height } = native.options.map.graph;
   const { grid, pack } = native;
   const count = COLUMNS * ROWS;
@@ -158,10 +204,17 @@ export function sampleNativeWorld(native: NativeMap, refineValley = true): Terra
   heights.set(drainage.filled);
   const { pixels: riverPixels, visibleRivers } = rasterWaterways(gridLayers, drainage.streams);
   const cuts = new Uint8Array(count);
-  const valley = refineValley ? findRiverValley(gridLayers, drainage.streams) : undefined;
+  // Classic must keep the original crossing and journey for existing saves.
+  const valley = refineValley
+    ? findRiverValley(gridLayers, drainage.streams, mapSize === "classic" ? undefined : ground)
+    : undefined;
   const localStreams = visibleRivers;
   const settlements: Terrain["settlements"] = [];
+  const census: SettlementCount[] = [];
+  const units = native.options.map.units?.population;
   const buildings = new Uint8Array(count);
+  const seed = Number(native.options.map.seed);
+  const streets = { columns: COLUMNS, rows: ROWS, water, roads, ground, buildings };
   for (const burg of pack.burgs) {
     if (!burg?.i || burg.removed) continue;
     const x = Math.floor((burg.x * COLUMNS) / width),
@@ -177,32 +230,62 @@ export function sampleNativeWorld(native: NativeMap, refineValley = true): Terra
       );
     }
     const populationRadius = minimumRadius + Math.log1p(Math.max(0, burg.population ?? 1)) * populationRadiusScale;
+    const expansion = !direction ? 0 : burg.capital ? 3 : direction.layout === "hamlet" ? 1 : 2;
     const radius = Math.max(
       1,
-      Math.floor(Math.min(maximumRadius, populationRadius, nearestTown * neighborRadiusFraction))
+      Math.floor(
+        Math.min(maximumRadius + expansion, populationRadius + expansion, nearestTown * neighborRadiusFraction)
+      )
     );
+    const name = burg.name || `Town ${burg.i}`;
+    const population = Math.round((burg.population ?? 0) * (units?.scale ?? 1000) * (units?.urbanization.rate ?? 1));
+    const count: SettlementCount = {
+      id: burg.i,
+      name,
+      type: burg.capital ? "City" : "Town",
+      x,
+      z,
+      population,
+      roofs: 0,
+      villagers: 0,
+      farms: 0
+    };
+    census.push(count);
     settlements.push({
-      name: burg.name || `Town ${burg.i}`,
+      name,
       x: x + 0.5,
       z: z + 0.5,
       capital: Boolean(burg.capital),
       radius
     });
+    if (direction) {
+      layStreets(streets, { x, z, radius }, direction.layout, variation(x, z, seed) * Math.PI * 2);
+    }
+    const density = direction?.layout === "hamlet" ? 0.48 : burg.capital ? 0.84 : 0.69;
     for (let dz = -radius; dz <= radius; dz++) {
       for (let dx = -radius; dx <= radius; dx++) {
         const col = x + dx,
           row = z + dz;
         if (!inside(col, row) || Math.hypot(dx, dz) > radius) continue;
         const i = cellAt(col, row);
-        if (water[i] || roads[i] || buildings[i] || (col + row) % 2) continue;
+        if (water[i] || roads[i] || buildings[i]) continue;
+        if (direction ? variation(col, row, seed + 17) > density : (col + row) % 2) continue;
         const besideRoad = [
           [-1, 0],
           [1, 0],
           [0, -1],
           [0, 1]
-        ].some(([ox, oz]) => inside(col + ox, row + oz) && roads[cellAt(col + ox, row + oz)]);
+        ].some(([ox, oz]) => {
+          const n = cellAt(col + ox, row + oz);
+          return (
+            inside(col + ox, row + oz) &&
+            roads[n] &&
+            (!direction || (!water[n] && Math.abs(ground[n] - ground[i]) <= 6))
+          );
+        });
         if (!besideRoad) continue;
         buildings[i] = burg.capital ? 2 : 1;
+        count.roofs++;
       }
     }
   }
@@ -220,10 +303,10 @@ export function sampleNativeWorld(native: NativeMap, refineValley = true): Terra
     }
   }
   const residents = new Uint8Array(count);
-  const seed = Number(native.options.map.seed);
+  const fields = new Uint8Array(count);
   // Outfit by biome: desert linen, savanna ochre, wetland blue, forest green, cold-weather violet.
   const outfits = [0, 1, 1, 2, 4, 2, 4, 3, 3, 5, 5, 5, 3];
-  for (const town of settlements) {
+  for (const [index, town] of settlements.entries()) {
     const plots: number[] = [];
     for (let dz = -town.radius; dz <= town.radius; dz++) {
       for (let dx = -town.radius; dx <= town.radius; dx++) {
@@ -235,10 +318,62 @@ export function sampleNativeWorld(native: NativeMap, refineValley = true): Terra
       }
     }
     plots.sort((a, b) => variation(a, 0, seed) - variation(b, 0, seed));
-    for (const i of plots.slice(0, town.capital ? 4 : 2)) residents[i] = outfits[biomes[i]] ?? 4;
+    const villagers = direction ? Math.min(12, 1 + Math.ceil(census[index].roofs / 5)) : town.capital ? 4 : 2;
+    for (const i of plots.slice(0, villagers)) {
+      residents[i] = outfits[biomes[i]] ?? 4;
+      census[index].villagers++;
+    }
+    // Keep farms on level, temperate ground within walking distance of a town road.
+    if (!plots.length) continue;
+    const reach = town.radius + 7;
+    const connected = new Set(plots);
+    for (const i of connected) {
+      for (const n of [i - 1, i + 1, i - COLUMNS, i + COLUMNS]) {
+        if (connected.has(n) || n < 0 || n >= count || buildings[n] || water[n] || Math.abs(ground[i] - ground[n]) > 6)
+          continue;
+        if (Math.abs((n % COLUMNS) - town.x) > reach + 4 || Math.abs(Math.floor(n / COLUMNS) - town.z) > reach + 4)
+          continue;
+        connected.add(n);
+      }
+    }
+    let farms = 0;
+    const target = (town.capital ? 5 : 3) + (direction?.layout === "hamlet" ? 3 : 0);
+    for (let attempt = 0; attempt < (direction ? 64 : 32) && farms < target; attempt++) {
+      const x = Math.floor(town.x + reach * (2 * variation(plots[0], attempt, seed) - 1));
+      const z = Math.floor(town.z + reach * (2 * variation(plots[0], attempt, seed + 1) - 1));
+      const width = 3 + (attempt % 3),
+        height = 3 + (attempt % 2);
+      if (!inside(x, z) || !inside(x + width - 1, z + height - 1)) continue;
+      const plot: number[] = [];
+      const base = ground[cellAt(x, z)];
+      for (let dz = 0; dz < height; dz++) {
+        for (let dx = 0; dx < width; dx++) {
+          const i = cellAt(x + dx, z + dz);
+          if (
+            !connected.has(i) ||
+            water[i] ||
+            beaches[i] ||
+            roads[i] ||
+            buildings[i] ||
+            fields[i] ||
+            rain[i] < 10 ||
+            temperature[i] < 4 ||
+            Math.abs(ground[i] - base) > 1.5 ||
+            biomes[i] === 12
+          )
+            continue;
+          plot.push(i);
+        }
+      }
+      if (plot.length !== width * height) continue;
+      for (const i of plot) fields[i] = 1 + (attempt % 2);
+      farms++;
+    }
+    census[index].farms = farms;
   }
   return {
-    seed: Number(native.options.map.seed),
+    seed,
+    direction,
     heights,
     ground,
     precipitation: rain,
@@ -254,6 +389,8 @@ export function sampleNativeWorld(native: NativeMap, refineValley = true): Terra
     drainage,
     localStreams,
     settlements,
+    fields,
+    census,
     residents,
     buildings
   };
@@ -294,6 +431,14 @@ export async function terrainAudit(terrain: Terrain, nativeHash: string) {
     terrain.residents,
     new TextEncoder().encode(JSON.stringify(terrain.settlements))
   ];
+  if (mapSize !== "classic") {
+    layers.push(new TextEncoder().encode(JSON.stringify([COLUMNS, ROWS, terrain.valley?.crossingPath])));
+  }
+  // Earlier saves omit direction and keep their original byte sequence.
+  if (terrain.direction) {
+    const { layout, dominant, threat, hazard } = terrain.direction;
+    layers.push(terrain.fields, new TextEncoder().encode(JSON.stringify([layout, dominant, threat, hazard])));
+  }
   const bytes = new Uint8Array(layers.reduce((size, layer) => size + layer.length, 0));
   let offset = 0;
   for (const layer of layers) {
@@ -308,6 +453,7 @@ export async function terrainAudit(terrain: Terrain, nativeHash: string) {
       ...WATERWAY_DEFAULTS,
       ...DRAINAGE_DEFAULTS,
       ...WAYLORE_SETTLEMENT_DEFAULTS,
+      direction: terrain.direction,
       columns: COLUMNS,
       rows: ROWS
     },
@@ -336,14 +482,16 @@ export async function terrainAudit(terrain: Terrain, nativeHash: string) {
             rejected: ["Cut a valley at an unverified crossing."]
           },
       {
-        reason:
-          "Space generated towns by usable land capacity and size footprints by population and nearest-neighbor distance.",
+        reason: terrain.direction
+          ? "Fit Watabou streets to dry Azgaar land, join trade routes and place homes beside walkable lanes."
+          : "Space generated towns by usable land capacity and size footprints by population and nearest-neighbor distance.",
         rejected: [
           "Force the requested count by collapsing spacing.",
           "Use equal footprints that merge neighboring towns.",
           "Place buildings on rivers or roads."
         ],
         settlements: terrain.settlements.length,
+        cultivatedTiles: terrain.fields.filter(Boolean).length,
         buildings: terrain.buildings.filter(Boolean).length
       },
       {
@@ -361,5 +509,6 @@ export async function terrainAudit(terrain: Terrain, nativeHash: string) {
 export function landColor(terrain: Terrain, i: number): string {
   if (terrain.roads[i]) return roadColor;
   if (terrain.beaches[i]) return sandColor;
+  if (terrain.fields[i]) return terrain.fields[i] === 1 ? "#a2a554" : "#b8a35a";
   return surfaceColors[terrain.biomes[i]] ?? surfaceColors[4];
 }

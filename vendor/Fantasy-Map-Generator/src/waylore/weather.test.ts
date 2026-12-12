@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { weatherFront, weatherNoise, WorldClock } from "./weather";
+import { WorldClock, weatherFront, weatherNoise } from "./weather";
 
 describe("living-world weather and clock", () => {
   it("keeps seeded fronts bounded, continuous and moving", () => {

@@ -139,9 +139,10 @@ function findBanks(grid: TerrainGrid, crossing: number, a: RiverPoint, b: RiverP
   return [...towardCrossing(left), crossing, ...towardCrossing(right).reverse()];
 }
 
-function selectCrossing(grid: TerrainGrid, rivers: Waterway[]) {
+function selectCrossing(grid: TerrainGrid, rivers: Waterway[], ground?: Float32Array) {
   const { columns, rows, water, roads } = grid;
   let bestScore = -Infinity;
+  let hasDryApproach = false;
   let selected: { river: Waterway; segment: number; crossing: number; path: number[] } | undefined;
   for (const river of rivers) {
     const tried = new Set<number>();
@@ -167,7 +168,11 @@ function selectCrossing(grid: TerrainGrid, rivers: Waterway[]) {
           crossing + radius * columns
         ].filter(i => water[i] === 0).length;
         const score = inland * 3 + Math.log2(river.discharge) - path.length * 0.18;
-        if (score <= bestScore) continue;
+        // Road tiles below the spill surface can stay flooded even after rain stops.
+        const dryApproach = !ground || path.every(i => water[i] === 2 || ground[i] >= grid.heights[i]);
+        if (hasDryApproach && !dryApproach) continue;
+        if (dryApproach === hasDryApproach && score <= bestScore) continue;
+        hasDryApproach = dryApproach;
         bestScore = score;
         selected = { river, segment, crossing, path };
       }
@@ -243,8 +248,8 @@ export function shapeRiverValley(grid: TerrainGrid, rivers: Waterway[], cuts: Ui
   };
 }
 
-export function findRiverValley(grid: TerrainGrid, rivers: Waterway[]): Valley | undefined {
-  const site = selectCrossing(grid, rivers);
+export function findRiverValley(grid: TerrainGrid, rivers: Waterway[], ground?: Float32Array): Valley | undefined {
+  const site = selectCrossing(grid, rivers, ground);
   if (!site) return;
   return {
     riverId: site.river.id,
