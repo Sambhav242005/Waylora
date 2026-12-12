@@ -1,4 +1,18 @@
-# VISION — Story-to-World 2D (working title)
+# VISION — Waylore
+
+## A living world you can change
+
+**[YOU]** Waylore combines the freedom to gather and build with the mystery of exploring a dangerous open world. A castle should invite you inside. A dungeon should reward curiosity. Weather has a life of its own, and the people who share the world with you respond to what happens there. Your choices leave lasting marks on the map, lead to different endings and form a visible branching history.
+
+The story shapes the world before you arrive. Once you enter, your actions help write what happens next.
+
+**[YOU]** Explore one continuous landscape in 3D or 2.5D. A local model steers the environment as the story unfolds. Towns connect through visible roads, wild creatures roam outside their walls, and natural disasters change the ground you travel. Characters and enemies draw from the same five disciplines of Magic, Aura, Machines, Alchemy and Summoning. A set of interchangeable body parts gives monsters distinct forms and abilities.
+
+**First playable chapter.** In *The rain seal*, a trade cart crosses the same roads you walk. You can mine stone, raise sections of road and decide the fate of the seal. Weather and road clearance carry the consequences into later play. This is the first example of the larger sandbox described above.
+
+## Original world-generation goals
+
+The older 2D-only scope below records the original plan. The current game uses 3D exploration, a 2D overhead view and 2D interiors.
 
 > Human rationale, not agent context. Rules are executable in `tests/test_agent_rules.py`.
 > Companion docs: `PLAN.md` · `SPEC.md` · `CONTEXT.md` · `docs/RESEARCH.md`

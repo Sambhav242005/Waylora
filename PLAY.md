@@ -4,17 +4,67 @@
 
 On this Windows workstation, double-click **Play Waylore.cmd**. It opens the world builder in your browser. If the launcher started the server, leave its window open while playing.
 
-The app now starts on **Whole world**. Choose **Explore** or **On foot** to return to the character, or use **God mode** to pan and zoom. Exploration is the default focus; the optional courier side quest is off until enabled.
+The app starts on foot in **Explore**. Walk with WASD or the arrow keys, turn the camera with Q and R, and zoom with the wheel or the − and + buttons. Press E near a marked entrance. **2D** switches to the overhead camera without moving the player. The game also uses that camera if WebGL 2 is unavailable. **Whole world** fits the continent on screen. Choose **Explore** to return to the same position.
+
+Open **Journal** for the clock, road guide, atlas, story choices and optional courier quest. **New world** opens the story prompt. Try **Clockwork siege** for a dry mountain citadel with hostile machines. Keep the seed and description to revisit a generated world. For the earlier large starter map use [original Alder Reach](http://127.0.0.1:8127/Fantasy-Map-Generator/waylore/?legacy=1). Classic retains the original starter layout.
+
+## Powers and creatures
+
+Press **P** to pause and inspect nearby creatures. Choose one or two powers. Choosing a third replaces the oldest and selecting an equipped power removes it if another remains.
+
+- **Space** swings a **Sweep** through nearby enemies in a forward arc of 2.4 tiles. With a more distant enemy in range the same button changes to **Cast**. With no target you can practice a sweep in the direction you face.
+- **F** triggers **Slam**. A shockwave spreads out three tiles and stuns creatures it hits. Magic increases its reach to four tiles. Machines shorten its recovery, Aura grants protection, Alchemy drains health and Summoning adds a second pulse.
+- **Shift** dodges about two tiles in your movement direction. With no movement key held, you dodge forward. A red arrow beside you points toward the attacker. Dodge as it turns gold to avoid the strike. The protection lasts 0.36 seconds. Terrain still blocks you and disasters can still hurt you.
+
+The default view shows each tile at three times its previous width in both 3D and overhead exploration. Use the wheel or − and + for a wider view or a closer look. When you pass under the keep, the roof cuts away to show the courtyard. Press **E** at the marked entrance to explore the interior.
+
+| Discipline | Effect | Strong against |
+| --- | --- | --- |
+| Magic | Longer range and higher damage | Machines |
+| Aura | A short protective ward after casting | Summoning |
+| Machines | Faster recovery between casts | Aura |
+| Alchemy | Restore health by draining an enemy | Magic |
+| Summoning | A companion follows up a successful cast | Alchemy |
+
+For example, Magic and Alchemy let you drain health from a distance. Monsters use the same matchups. Their parts matter too. Antlers increase detection range, talons increase speed, and shells grant extra health. Winning restores health and earns shards that strengthen your attacks. Losing costs up to one shard and gives you a short recovery period. Health, powers, shards and enemy wounds are saved locally per world. Patrols and short-lived effects restart when you reload.
+
+## Shrine expeditions
+
+Press **H** to pause and open the shrine guide. Choose **Track** for a colored trail and a beacon. **Walk trail** follows the path until a creature gives chase. Use WASD to take over. The trail updates as floods and disasters change the route. Tracking a shrine pauses courier guidance and leaves your quest progress intact.
+
+Look for a crowned Warden near each shrine. Defeat it for four shards, then stand beside the altar and press **E** to claim the blessing. Red seals mark guarded shrines, gold marks a ready altar and green marks a claimed shrine. Blessings stack and stay active in this world when you change powers. Small islands may have fewer than five suitable sites.
+
+| Shrine | Discipline | Permanent blessing |
+| --- | --- | --- |
+| The Pale Orrery | Magic | Cast one tile farther |
+| Cairn of Noon | Aura | Take 20% less damage from creatures |
+| The Brass Vigil | Machines | Shorten dodge cooldown by 25% |
+| The Verdant Still | Alchemy | Restore 3 extra HP per kill |
+| Grove of Echoes | Summoning | Deal 8 extra damage with Slam |
+
+## A changing world
 
 The **World clock** runs automatically: one simulated hour per eight visible seconds **(default)**, or one per three seconds in Fast mode **(default)**. These rates need calibration. Choose Paused to stop automatic turns. Hidden tabs, open shops, saves, and generation pause the automatic clock without a catch-up burst. Walking still advances time through the existing travel rules.
 
 Weather is entirely simulated: seeded moving fronts produce changing rain, snow, temperature and occasional heavy rain. No real-world weather service or location access is used. Clouds use an irregular world-anchored field; storm rain, restrained lightning, tree movement, day/night shading and moving water highlights animate locally. Flood overlays blend between physical simulation turns; these visual transitions do not change stored water or safety thresholds. The river valley fades along the river course instead of cutting a circular bowl around the crossing.
 
-Describe a landscape, choose a seed, and select **Generate with local AI**. Ollama's `lfm3-vl:latest` supplies bounded terrain settings. Azgaar generates the heightmap, water, biomes, and routes. The app opens a starter world while Ollama is offline.
+Ollama's `lfm3-vl:latest` chooses terrain settings, street style, the dominant monster discipline, threat level and an initial hazard preference. The starter uses a preset. New worlds use a story-based fallback if Ollama is unavailable. The journal shows the source and applied settings.
 
-Use **Explore** to walk through the top-down 2D terrain with WASD or the arrow keys. Touch screens have movement buttons. **−** and **+** adjust the zoom, and **Back to start** returns you to your spawn.
+The **Local AI director** requests a forecast ahead of each 16-hour cycle. It considers the story, rain seal, flooded roads, previous incident and earned shards. A forecast can steer three hours of weather and suggest a hazard. The simulation checks the actual terrain and moisture, so wet ground can prevent a fire. If the model is offline or late, the simulation continues on its own. Switch the director off in the journal to rely on the seasonal simulation. The advance buttons in God mode apply the selected weather experiment.
 
-Use **Visit … valley** to start on one bank of a river at an existing Azgaar road crossing. Follow the road to the opposite bank. Small streams are shallow and narrow. Wider channels leave room for the existing road to cross on a bridge.
+Choose **Inspect** on a warning to see its location. Orange ground marks an approaching disaster. Move away before a wildfire or landslide strikes. Active danger can hurt you and close roads. Fires dry the soil and landslides move topsoil downhill. The scar remains visible during recovery. Use **Explore** to return from inspection.
+
+**Map size** reloads the same country with a different amount of ground to cover. Large (918 × 612 tiles) is the default. Choose Classic (612 × 408 tiles) to resume an older save. The two sizes keep separate weather, travel and story progress. Bookmark the URL to return to your chosen size.
+
+Touch controls offer the same movement, camera and combat actions. Trees fade when they obscure the character. Buildings, steep ground and deep water block movement.
+
+Open **Settlement atlas** to search all cities and towns, including those without a road. Select a name for a close look at that place, or choose **World tour** to visit each settlement in population order. The camera moves independently of the player. Use the arrows to change stops, pause to look around, or press Escape to end the tour.
+
+**Save CSV** exports the filtered atlas. Population estimates come from Azgaar's urban population scale. The game labels capitals as cities and other settlements as towns. The atlas counts each generated roadside building tile and resident marker once, even if floodwater temporarily hides a character. The keep and vault are separate landmarks. Farm counts describe plots. People per roof measures map compression, and a blank ratio means no roof tiles were generated. See the [Classic starter world census](docs/Alder-Reach-31821.csv).
+
+Walking saves at the end of each travel hour and when you stop. The simulation uses a background worker when available. Open the [performance display](http://127.0.0.1:8127/Fantasy-Map-Generator/waylore/?performance=1) to see the frame rate, longest frame over the last two seconds, weather thread and zoom level.
+
+Use **Visit … valley** or **Explore a biome** to inspect another location in God mode. The character stays where you left them. Small streams are shallow and narrow. Wider channels leave room for the existing road to cross on a bridge.
 
 **God mode** opens a free camera. Drag or use WASD to pan across land and water, scroll to zoom, and choose **Fit world** for the whole map. **Drainage** shows runoff and highlights the downstream route beneath the pointer. The readout gives elevation, contributing upstream tiles, and relative runoff. Return to **Explore** to resume at your character.
 
@@ -22,11 +72,32 @@ Explorer rivers collect rainfall across the finer terrain grid and merge downstr
 
 The explorer starts beside an existing road near a settlement. Named city and town markers appear in the world and minimap, with small roadside building footprints, outlined roads and bridge planks. These footprints are a world-scale representation of the native settlements.
 
+With the side quest off, choose a destination in **Road guide**. After landmarks, the menu lists reachable towns by road distance. Look for the gold ring on **Whole world**, then switch to **Explore** to follow the dotted line. A × marks the first flooded tile on the usual route. If another road is open, the guide shows the detour and its extra distance. Step back onto a road if you wander off. Choose **No destination** to clear the guide. The quest temporarily takes over the guide and restores your selection when switched off.
+
+## The rain seal
+
+On worlds with a connected pair of towns, the castle and dungeon share a trade road. The cart travels on its own each hour and waits at floodwater. Look for cultivated fields on flat ground near town roads. Their furrows change colour with soil moisture.
+
+1. Leave the courier quest off. Choose **Find dungeon** to mark the route. Walk yourself or press **Walk route**. Movement keys interrupt the walk. The guide recalculates as conditions change and stops you if the road closes.
+2. At the entrance press **E** or **Enter dungeon**. Walk with WASD or arrows, or click or tap a floor tile. Walk to gold deposits to mine up to three stones. Approach the blue seal to choose its fate. Leave with **Esc**. The world clock pauses inside buildings and while the choice map is open.
+3. On a road, press **B** or **Raise road** to place one stone underfoot. Use the same control on that block to reclaim it. Each block adds 45 cm of flood clearance to its tile. Deep water can still close it.
+4. Open **Choice map** to see the branches. Break the seal in the dungeon, or carry it to the castle and walk to the red throne. The raised causeway requires all three stones in your pack.
+
+| Ending | Lasting effect |
+| --- | --- |
+| The broken sky | Seasonal precipitation increases by 80% within 42 tiles of the dungeon. |
+| The dry crown | Seasonal precipitation decreases by 60% within 42 tiles of the castle. |
+| The common road | The entire trade road gains 45 cm of flood clearance. |
+
+These are provisional game defaults. The weather effects apply to future seasonal rain and snow. The dry spell and storm experiments retain their original settings. The ending stays with your saved world. Keep exploring after the ending or use a different seed to try another branch.
+
+## Weather and the courier
+
 **Weather & water** advances the living world in one-hour turns. Choose seasonal weather, a dry spell experiment, or an upstream storm experiment, then advance one or six hours. Temperature and moving weather fronts produce rain or snow. Water infiltrates soil, recharges local groundwater, evaporates, and flows over the original basin floors. Ponds store water until the water surface reaches their rim. Surface flow transports a small amount of topsoil into sediment deposits. **Inspect floodwater** visits a road whose measured water depth makes travel unsafe. Storms can flood roads while a higher bridge stays passable.
 
 **Your journey** puts the medicine parcel in your character's satchel. Start at the marked apothecary, press **E** or **Enter shop**, and collect the medicine at the counter. Walk to the healer in the destination town and hand it over. An on-time delivery earns more coins and a river report to bring home. A late delivery changes the healer's dialogue, reduces payment, and produces an urgent resupply request for the return trip. Hand the message back to the apothecary to finish the round trip. The journal uses deterministic text grounded in your actions and the simulated world.
 
-Follow the gold road guide or use **Show safe road** to check for a route around current floodwater. Trees, buildings, steep ground, and water give obstruction messages. Walking advances the world by one hour per twelve crossed tiles **(default)**. **Rest 1 hour** advances time while you stay in place. The highlighted character marked **YOU** is the player. The map interaction button supports touch screens. Shops open a small interior view with dialogue and a handover action.
+Follow the gold road guide or use **Show safe road** to check for a route around current floodwater. Walking advances the world by one hour per twelve crossed tiles **(default)**. **Rest 1 hour** advances time while you stay in place. The highlighted character marked **YOU** is the player. The map interaction button supports touch screens. Shops open a small interior view with dialogue and a handover action.
 
 Weather overrides, biome jumps, flood inspection, and the full audit export are available in **God mode**. Ordinary exploration uses seasonal weather. Saved worlds from before the player quest keep their water and clock state and receive a new pickup objective. The novel files are authored through the existing novel tools.
 

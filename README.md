@@ -1,10 +1,19 @@
 # Waylore
 
-A work-in-progress 2D world builder: describe a world with a small local LLM, explore the map on
-foot, and watch weather and water change which roads are passable. Country-scale geography comes
-from [Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator) (MIT);
-city layouts come from local Watabou tooling. The LLM never emits coordinates — it supplies
-symbols and bounded scores, and deterministic Python code builds the geometry.
+Waylore is a playable open-world prototype. Describe a place, walk out of town in 3D, and
+combine powers against creatures that roam the same roads and countryside. Switch to the
+overhead map to see which routes are open as floods, wildfires and landslides unfold.
+
+[Azgaar's Fantasy Map Generator](https://github.com/Azgaar/Fantasy-Map-Generator) (MIT) supplies the
+geography. New towns fit street patterns from two local Watabou exports to the terrain and trade
+roads. A local Ollama model can choose the climate, settlement style, monster population and
+upcoming weather from the story. The game validates those choices and computes the actual terrain,
+streets and incident locations. See the [controls and power guide](PLAY.md#powers-and-creatures).
+
+Press **H** to [track a shrine](PLAY.md#shrine-expeditions) in the wilderness. Defeat its Warden
+and claim a permanent blessing. Hold a direction and tap **Shift** to dodge an incoming strike.
+
+In the first playable chapter, **The rain seal**, explore a castle and a dungeon, gather riverstone and decide the fate of a trade road. The choice map shows three possible endings. Your decision changes local weather or flood clearance and stays with the saved world. See the [play guide](PLAY.md#the-rain-seal).
 
 ## Videos
 
@@ -35,7 +44,7 @@ See `tools/waylore.py --help` for all commands. Python 3.11+ is expected; depend
 | `src/stw/` | world, terrain, roads, FMG import, LLM client, bounded tools, city gallery |
 | `tests/` | unit, property and agent-rule tests |
 | `tools/` | CLI, FMG/city checks, chart and eval harnesses |
-| `vendor/Fantasy-Map-Generator` | vendored FMG (MIT), with the Waylore page under `public/waylore/` |
+| `vendor/Fantasy-Map-Generator` | vendored FMG (MIT), with the Waylore page under `src/waylore/` |
 | `vendor/Watabou-City-Generator` | vendored city generator (standalone) |
 | `docs/RESEARCH.md` | human source/licence archive |
 | `DOC_AUDIT.md` | documentation audit, ablation design and scorecard |
@@ -44,7 +53,7 @@ See `tools/waylore.py --help` for all commands. Python 3.11+ is expected; depend
 
 | URL | What |
 |---|---|
-| <http://127.0.0.1:8127/Fantasy-Map-Generator/waylore/> | playable Waylore page (FMG + city pane) |
+| <http://127.0.0.1:8127/Fantasy-Map-Generator/waylore/> | playable Waylore world with settlements on the same map |
 | <http://127.0.0.1:8127/Fantasy-Map-Generator/> | stock FMG map; its Assistant can use a local OpenAI-compatible provider |
 | <http://127.0.0.1:8126/> | city gallery (12 towns × 3 styles) and saved charts |
 | <http://127.0.0.1:8128/> | standalone Watabou generator |
