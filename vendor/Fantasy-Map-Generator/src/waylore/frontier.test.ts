@@ -138,6 +138,55 @@ it("matches terrain heights on both triangles of every traversed cell", () => {
   }
 });
 
+it("bends the gold trail around the cottage west of the third stone in Greybridge", () => {
+  const field = makeField();
+  const trip = new Expedition(field);
+  const from = { x: -206.5, z: -59.5 };
+  const arch = { x: -181.5, z: -59.5 };
+  expect(field.at(arch.x, arch.z).ruin).toBe(true);
+  expect(field.houseAt(from.x + 1, from.z)).toBe(true);
+  trip.start(from);
+  const route = trip.book.route(from, arch);
+  expect(route.some(p => p.z !== from.z)).toBe(true);
+  for (const p of route) {
+    const here = trip.location!;
+    expect(Math.hypot(here.x - p.x, here.z - p.z)).toBeLessThan(1.42);
+    trip.move(p.x - here.x, p.z - here.z);
+    expect(here.x).toBeCloseTo(p.x);
+    expect(here.z).toBeCloseTo(p.z);
+  }
+  expect(trip.book.readable(trip.location!)).toMatchObject(arch);
+});
+
+it("keeps directions to a far-off pin local, reusing them until the player leaves the cell", () => {
+  const field = makeField();
+  const { book } = new Expedition(field);
+  const from = field.landing();
+  const target = { x: -(2 ** 36), z: -(2 ** 34) };
+  const route = book.route(from, target);
+  expect(route.length).toBeGreaterThan(32);
+  expect(route.length).toBeLessThan(100);
+  expect(route.at(-1)!.x).toBeLessThan(from.x - 35);
+  expect(book.route({ x: from.x + 0.3, z: from.z }, target)).toBe(route);
+  expect(field.cachedChunks).toBeLessThanOrEqual(4);
+  expect(book.route(from, from)).toHaveLength(0);
+});
+
+it("does not cut diagonally between solid corners or send a player through a closed keep", () => {
+  const field = makeField();
+  const { book } = new Expedition(field);
+  const from = { x: 90.5, z: 90.5 };
+  field.terrain.buildings[cellAt(91, 90)] = 1;
+  field.terrain.buildings[cellAt(90, 91)] = 1;
+  const path = book.route(from, { x: 97.5, z: 97.5 });
+  expect(path[0].x < from.x || path[0].z < from.z).toBe(true);
+  expect(path.at(-1)).toEqual({ x: 97.5, z: 97.5 });
+  const gate = field.keepApproach();
+  const towards = book.route(gate, { x: gate.x, z: gate.z - 17 });
+  expect(towards.length).toBeGreaterThan(10);
+  expect(towards.every(p => !field.at(p.x, p.z).fortress)).toBe(true);
+});
+
 it("fits dry, full-sized cottages and a keep around a traversable road across a signed chunk edge", () => {
   for (const seed of [31821, 140, 2212, 101213]) {
     const field = makeField(seed);

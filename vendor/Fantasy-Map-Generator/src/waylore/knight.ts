@@ -96,37 +96,58 @@ class Piece {
 
 const cols = 32,
   rows = 36;
-function cloak() {
-  const indices: number[] = [],
-    colors: number[] = [],
-    positions: number[] = [];
+function colourCloak(geometry: BufferGeometry, blue: boolean) {
+  const dye = geometry.getAttribute("color");
+  const color = new Color();
   for (let j = 0; j <= rows; j++)
     for (let i = 0; i <= cols; i++) {
       const u = (i / cols) * 2 - 1,
         v = j / rows;
       const seam = i === 1 || i === cols - 1 || j === rows - 2;
-      const heraldry =
-        (Math.abs(u) < 0.03 && v > 0.24 && v < 0.66) ||
-        Math.abs(Math.abs(u) * 0.65 + Math.abs(v - 0.37) - 0.12) < 0.018;
-      const color = new Color(seam ? "#926736" : heraldry ? "#ba8642" : "#801822");
-      color.multiplyScalar((1 - v * 0.55) * (0.84 + 0.15 * Math.sin(23 * u + v * 0.8)));
-      colors.push(color.r, color.g, color.b);
-      positions.push(0, 0, 0);
-      if (i === cols || j === rows) continue;
+      if (blue) {
+        // Five arches at the hem, a ferry bell between the shoulders.
+        const rib = Math.abs(((i - 1) % 6) - 3);
+        const arch = (j >= 27 && j <= 31 && rib === 2) || (j === 26 && rib <= 1);
+        const d = Math.abs(i - cols / 2);
+        const bell =
+          (d === 0 && j >= 7 && j <= 10) ||
+          (j === 10 && d <= 3) ||
+          (j >= 11 && j < 19 && d === Math.round(3 + 2 * ((j - 11) / 8) ** 3)) ||
+          (j === 19 && d <= 6) ||
+          (j === 21 && d <= 1);
+        color.set(seam || arch || bell ? "#ffcd70" : "#117f9b");
+      } else {
+        const heraldry =
+          (Math.abs(u) < 0.03 && v > 0.24 && v < 0.66) ||
+          Math.abs(Math.abs(u) * 0.65 + Math.abs(v - 0.37) - 0.12) < 0.018;
+        color.set(seam ? "#926736" : heraldry ? "#ba8642" : "#801822");
+      }
+      color.multiplyScalar((1 - v * (blue ? 0.28 : 0.55)) * (0.84 + 0.15 * Math.sin(23 * u + v * 0.8)));
+      dye.setXYZ(j * (cols + 1) + i, color.r, color.g, color.b);
+    }
+  dye.needsUpdate = true;
+}
+
+function cloak() {
+  const indices: number[] = [];
+  for (let j = 0; j < rows; j++)
+    for (let i = 0; i < cols; i++) {
       const k = j * (cols + 1) + i;
       indices.push(k, k + 1, k + cols + 1, k + cols + 1, k + 1, k + cols + 2);
     }
   const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-  geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+  const values = (rows + 1) * (cols + 1) * 3;
+  geometry.setAttribute("position", new Float32BufferAttribute(new Float32Array(values), 3));
+  geometry.setAttribute("color", new Float32BufferAttribute(new Float32Array(values), 3));
   geometry.setIndex(indices);
+  colourCloak(geometry, false);
   return geometry;
 }
-
 export class Knight {
   private readonly root = new Group();
   private readonly torso;
   private readonly cape = cloak();
+  private blue = false;
   private readonly arms: Group[] = [];
   private readonly legs: Group[] = [];
   private readonly calves: Group[] = [];
@@ -223,6 +244,7 @@ export class Knight {
     }
     this.torso = body.bake(this.finishes);
     const cloth = new Mesh(this.cape, this.finishes.fabric);
+    cloth.name = "cloak";
     cloth.castShadow = cloth.receiveShadow = true;
     cloth.frustumCulled = false;
     this.torso.add(cloth);
@@ -290,6 +312,16 @@ export class Knight {
       }
       this.arms.push(arm.bake(this.finishes));
     }
+  }
+
+  set visible(value: boolean) {
+    this.root.visible = value;
+  }
+
+  setTidecloak(wearing: boolean) {
+    if (this.blue === wearing) return;
+    this.blue = wearing;
+    colourCloak(this.cape, wearing);
   }
 
   pose(

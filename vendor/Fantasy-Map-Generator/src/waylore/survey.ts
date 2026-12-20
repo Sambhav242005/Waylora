@@ -1,4 +1,4 @@
-import { type Frontier, type Land, plot, scatter } from "./frontier";
+import { type Frontier, type Land, type Place, plot, scatter } from "./frontier";
 import { frontage } from "./scenery";
 import { COLUMNS, cellAt, inside } from "./terrain";
 
@@ -108,6 +108,7 @@ function shade(land: Land, slope: number, n: number) {
 // Keep a margin around the viewport. Moving, fighting and panning draw the
 // same cached relief until the player comes within a few cells of its edge.
 export class Survey {
+  readonly ruins: Place[] = [];
   private readonly sheet = document.createElement("canvas");
   private x = 0;
   private z = 0;
@@ -132,6 +133,7 @@ export class Survey {
   }
   private paint(field: Frontier, cols: number, rows: number) {
     const { sheet, scale } = this;
+    this.ruins.length = 0;
     sheet.width = Math.ceil(cols * scale);
     sheet.height = Math.ceil(rows * scale);
     const seed = field.terrain.seed;
@@ -210,11 +212,27 @@ export class Survey {
       if (land.keep) stronghold(c);
       else if (land.dwelling !== undefined) cottage(c, n, land.dwelling, true);
       else if (i >= 0 && field.terrain.buildings[i]) cottage(c, n, frontage(i, field.terrain.roads, COLUMNS, n), false);
-      else if (land.ruin || land.tree === 4) {
-        c.strokeStyle = "#69635b";
-        c.lineWidth = land.ruin ? 0.17 : 0.39;
+      else if (land.ruin) {
+        this.ruins.push({ x: this.x + a + 0.5, z: this.z + b + 0.5 });
         c.beginPath();
-        c.arc(0, 0, land.ruin ? 0.43 : 0.21, 0.46, 5.9);
+        c.moveTo(-0.47, 0.49);
+        c.arc(0, -0.03, 0.47, Math.PI, 2 * Math.PI);
+        c.lineTo(0.47, 0.49);
+        c.strokeStyle = "#4b4035";
+        c.lineWidth = 0.28;
+        c.stroke();
+        c.strokeStyle = "#d2c1a0";
+        c.lineWidth = 0.15;
+        c.stroke();
+        c.fillStyle = "#584028";
+        c.fillRect(-0.19, -0.08, 0.38, 0.37);
+        c.fillStyle = "#ffda82";
+        c.fillRect(-0.13, -0.03, 0.26, 0.25);
+      } else if (land.tree === 4) {
+        c.strokeStyle = "#69635b";
+        c.lineWidth = 0.39;
+        c.beginPath();
+        c.arc(0, 0, 0.21, 0.46, 5.9);
         c.stroke();
       } else crown(c, land.tree, n);
       c.restore();

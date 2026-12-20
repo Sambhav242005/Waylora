@@ -33,7 +33,7 @@ import {
   windupSeconds
 } from "./encounters";
 import type { Block, TravellerAction } from "./figures";
-import type { Frontier } from "./frontier";
+import type { Frontier, Place } from "./frontier";
 import { fusionEffects } from "./fusion-art";
 import { GroundRings } from "./ground-rings";
 import { Inhabitants } from "./inhabitants";
@@ -41,8 +41,10 @@ import type { RoadStop } from "./journey";
 import { Knight } from "./knight";
 import { Landscape, Materials } from "./landscape";
 import { drawScene, Lighting } from "./lighting";
+import { drawWaypoint } from "./overlays";
 import { Particles } from "./particles";
 import { AdaptiveDetail, type Detail, defaultDetail, type GraphicsSetting, renderRatio } from "./patterns";
+import { fieldOfView, type PhotoMode } from "./photo";
 import type { Shrine } from "./sanctuaries";
 import {
   BEAST_SCALE,
@@ -61,6 +63,7 @@ import { shrineState } from "./shrine-hunt";
 import type { WorldSimulation } from "./simulation";
 import { Skyline } from "./skyline";
 import { COLUMNS, cellAt, inside, type Terrain, variation } from "./terrain";
+import { distance, REACH, type Site } from "./trail-book";
 import { Woodland } from "./wildlife";
 
 const turn = Math.PI / 2;
@@ -198,6 +201,9 @@ class Details {
 
 export interface SceneFrame {
   roaming: boolean;
+  tidecloak: boolean;
+  waypoint?: Site;
+  trail?: readonly Place[];
   reduced: boolean;
   dx: number;
   dz: number;
@@ -255,7 +261,9 @@ export class Vista {
   private readonly cutaways = new Set<number>();
   private altitude?: number;
   private lift = 0;
-  private bearing = 0;
+  private get bearing() {
+    return this.photo.current.bearing;
+  }
   get cameraBearing() {
     return this.bearing / turn;
   }
@@ -266,10 +274,11 @@ export class Vista {
     Monster,
     { x: number; z: number; step: number; angle: number; moving: number; hp: number; damage: number; impact: number }
   >();
-  private distance = FOLLOW_DISTANCE;
+  private get distance() {
+    return this.photo.current.distance;
+  }
   private targetDistance = FOLLOW_DISTANCE;
   direction = 0;
-  private pitch = 0;
   private targetPitch = 0;
   look(dx: number, dy: number) {
     this.direction -= dx * 3.2;
@@ -277,10 +286,10 @@ export class Vista {
   }
   resetView(pitch = 0) {
     this.lead.reset();
-    this.targetPitch = this.pitch = pitch;
+    this.targetPitch = this.photo.live.pitch = pitch;
     this.direction = 4 * Math.round(this.direction / 4);
-    this.bearing = this.direction * turn;
-    this.targetDistance = this.distance = FOLLOW_DISTANCE;
+    this.photo.live.bearing = this.direction * turn;
+    this.targetDistance = this.photo.live.distance = FOLLOW_DISTANCE;
     this.altitude = undefined;
     this.lift = 0;
   }
@@ -304,6 +313,7 @@ export class Vista {
   }
   constructor(
     private readonly field: Frontier,
+    private readonly photo: PhotoMode,
     assets?: VistaAssets
   ) {
     const terrain = field.terrain;
@@ -473,6 +483,15 @@ export class Vista {
       lamp.intensity = 2.4 + 0.19 * Math.sin(time * 10 + j * 3) + 0.14 * Math.sin(time * 17);
     }
     if (frame.roaming) {
+      if (frame.trail && frame.waypoint && !encounters.threat && distance(frame, frame.waypoint) > REACH) {
+        for (const step of frame.trail) {
+          const d = distance(frame, step);
+          if (d > 16) break;
+          if (d < 0.75) continue;
+          const y = Math.max(0, this.field.at(step.x, step.z).height) + 0.058;
+          actors.box(step.x, y, step.z, 0.112, 0.045, 0.112, "#ffcf65", Math.PI / 4);
+        }
+      }
       const town = this.field.signpost(x, z);
       // Keep the central lane free. Each villager walks one edge of the
       // crossroads, pausing to turn around before reaching the outer lots.
@@ -607,6 +626,8 @@ export class Vista {
     this.facing = dodging ? dodgeHeading : face(this.facing, aim, dt * (cast || burst ? 2 : 1));
     this.walk += (Number(moving) - this.walk) * (1 - Math.exp(-19 * dt));
     const box = actors.at(x, playerY, z, this.facing, TRAVELLER_SCALE);
+    this.knight.visible = this.photo.knight;
+    this.knight.setTidecloak(frame.tidecloak);
     this.knight.pose(
       x - this.land.originX,
       playerY,
@@ -863,6 +884,15 @@ export class Vista {
         if (loc) label(goal.name, loc[0], loc[1], "#ffdb79");
       }
     }
+    const { waypoint } = frame;
+    if (waypoint) {
+      const range = distance(frame, waypoint);
+      if (range > REACH && range < 42) {
+        const { x, z, name, kind } = waypoint;
+        const loc = project(x, z, kind === "arch" ? 2 : 0.9) ?? project(x, z, 0.4);
+        if (loc) drawWaypoint(ctx, loc[0], loc[1], encounters.threat ? undefined : name);
+      }
+    }
     const center = encounters.threat && project(x, z, 0.95 * METRE);
     const crest = center && project(x, z, 2 * METRE);
     const halfHeight = center && crest ? Math.abs(center[1] - crest[1]) : 0;
@@ -923,9 +953,14 @@ export class Vista {
       pz = z - this.land.originZ;
     const lerp = 1 - Math.exp(-12 * dt);
     const turnEase = frame.reduced ? 1 : lerp;
-    this.bearing += (this.direction * turn - this.bearing) * turnEase;
-    this.distance += (this.targetDistance - this.distance) * turnEase;
-    this.lead.update(dt, this.bearing, frame.dx, frame.dz, frame.reduced);
+    const composing = this.photo.active;
+    if (!composing) {
+      const { live } = this.photo;
+      live.bearing += (this.direction * turn - live.bearing) * turnEase;
+      live.distance += (this.targetDistance - live.distance) * turnEase;
+      live.pitch += (this.targetPitch - live.pitch) * turnEase;
+      this.lead.update(dt, this.bearing, frame.dx, frame.dz, frame.reduced);
+    }
     const impact = frame.encounters.impact;
     const kick =
       !frame.reduced && impact ? recoil[impact.kind] * (1 - impact.age / 0.24) ** 3 * Math.cos(impact.age * 42) : 0;
@@ -934,10 +969,11 @@ export class Vista {
     const compact = height < 635;
     const floor = portrait ? (compact ? 0.107 : 0.066) : 0;
     const span = Math.min(width, height);
-    const offsetX = this.lead.x * span;
-    const offsetY = floor * height + this.lead.y * span + kick * Math.min(900, span);
-    if (resized || camera.view?.offsetX !== offsetX || camera.view?.offsetY !== offsetY) {
-      camera.fov = portrait ? (compact ? 74 : 66) : 56;
+    const offsetX = composing ? 0 : this.lead.x * span;
+    const offsetY = composing ? 0 : floor * height + this.lead.y * span + kick * Math.min(900, span);
+    const fov = composing ? this.photo.fov : fieldOfView(width, height);
+    if (resized || camera.fov !== fov || camera.view?.offsetX !== offsetX || camera.view?.offsetY !== offsetY) {
+      camera.fov = fov;
       camera.setViewOffset(width, height, offsetX, offsetY, width, height);
     }
     const level = Math.max(0, this.field.height(x, z));
@@ -949,9 +985,9 @@ export class Vista {
     const rig = cameraRig(this.distance);
     const close = Math.max(0, 1 - Math.max(0, this.distance - 5) / 9);
     rig.elevation -= close * (this.distance * 0.205);
-    this.pitch += (this.targetPitch - this.pitch) * turnEase;
-    rig.focus += close * 0.222 - Math.min(0, this.pitch) * this.distance * 0.26;
-    rig.elevation = Math.max(0.143, rig.elevation + this.pitch * this.distance);
+    const { pitch } = this.photo.current;
+    rig.focus += close * 0.222 - Math.min(0, pitch) * this.distance * 0.26;
+    rig.elevation = Math.max(0.143, rig.elevation + pitch * this.distance);
     const sx = Math.sin(this.bearing),
       sz = Math.cos(this.bearing);
     const lift = clearSlope(this.distance, rig.focus, rig.elevation, offset => {
@@ -959,8 +995,12 @@ export class Vista {
         cz = z + sz * offset;
       return Math.max(0, this.field.height(cx, cz)) - y - 0.089;
     });
-    this.lift += (lift - this.lift) * (lift > this.lift ? lerp : 1 - Math.exp(-5 * dt));
-    camera.position.set(px + sx * this.distance, y + rig.elevation + this.lift, pz + sz * this.distance);
+    if (!composing) this.lift += (lift - this.lift) * (lift > this.lift ? lerp : 1 - Math.exp(-5 * dt));
+    camera.position.set(
+      px + sx * this.distance,
+      y + rig.elevation + (composing ? lift : this.lift),
+      pz + sz * this.distance
+    );
     camera.lookAt(px, y + rig.focus, pz);
     const cycle = ((simulation.state.hour % 24) * Math.PI) / 12;
     const day = (1 - Math.cos(cycle)) / 2;
@@ -1006,6 +1046,7 @@ export class Vista {
     if (sun.shadow.map?.depthTexture) this.land.sea.reflect(renderer, this.scene, camera, this.detail);
     if (this.lighting) this.lighting.draw(renderer, this.scene, camera, this.detail, frame.time, haze);
     else drawScene(renderer, this.scene, camera);
-    this.overlay(frame, ctx);
+    if (composing) this.photo.rendered(this.canvas);
+    else this.overlay(frame, ctx);
   }
 }

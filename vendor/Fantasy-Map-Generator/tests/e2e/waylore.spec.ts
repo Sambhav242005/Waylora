@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 
 async function settle(page: Page) {
@@ -5,6 +6,25 @@ async function settle(page: Page) {
     await document.fonts.ready;
     for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame);
   });
+}
+
+async function expectPausedScene(page: Page) {
+  const draws = await page.locator("canvas.vista").evaluate(async canvas => {
+    const gl = (canvas as HTMLCanvasElement).getContext("webgl2")!;
+    const draw = gl.drawElements;
+    let count = 0;
+    gl.drawElements = (...args) => {
+      count++;
+      return draw.apply(gl, args);
+    };
+    try {
+      for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+      return count;
+    } finally {
+      gl.drawElements = draw;
+    }
+  });
+  expect(draws).toBe(0);
 }
 
 async function checkLayout(page: Page) {
@@ -15,6 +35,12 @@ async function checkLayout(page: Page) {
       a.width > 0 && b.width > 0 && a.x < b.right - 1 && a.right > b.x + 1 && a.y < b.bottom - 1 && a.bottom > b.y + 1;
     const pairs = [
       [".position", "#compass"],
+      [".position", "#open-map"],
+      ["#open-map", "#compass"],
+      ["#open-map", "#enemy"],
+      ["#open-map", "#combat-result"],
+      ["#open-map", ".battle-actions"],
+      ["#read-stone", ".motion"],
       [".motion", ".battle-actions"],
       [".battle-actions", ".travel>div"],
       [".motion", ".travel>div"],
@@ -260,6 +286,225 @@ test("Waylore buffers one late dodge, cancels it in the guide and honors reduced
   expect(errors).toEqual([]);
 });
 
+test("Waylore charts the frontier, tracks a ruin and remembers a named pin without moving the player", async ({
+  page
+}, info) => {
+  test.setTimeout(120000);
+  const errors: string[] = [];
+  page.on("pageerror", e => errors.push(e.message));
+  const el = (id: string) => page.locator("#" + id);
+  await page.goto("/Fantasy-Map-Generator/waylore/?flat=1");
+  await expect(el("position")).toHaveText(/^\d+, \d+$/, { timeout: 90000 });
+  await el("journal-toggle").click();
+  await el("world-speed").selectOption("0");
+  await el("landing").click();
+  await expect(el("open-map")).toBeVisible();
+  await expect(el("open-photo")).toBeHidden();
+  await page.keyboard.press("m");
+  await expect(el("trail-map")).toBeVisible();
+  const position = await el("position").innerText();
+  const health = await el("health").innerText();
+  await page.keyboard.press("t");
+  await page.keyboard.press("w");
+  await expect(el("position")).toHaveText(position);
+  await expect(el("health")).toHaveText(health);
+  await page.locator("#atlas-sites [data-kind='arch']").first().click();
+  await page.screenshot({ path: info.outputPath("frontier-map.png") });
+  await el("track-point").click();
+  await expect(el("trail-map")).toBeHidden();
+  await expect(el("movement-feedback")).toContainText("Old arch");
+  await el("open-map").click();
+  await el("atlas-chart").focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(el("pin-name")).toBeFocused();
+  const [x, z] = position.split(", ").map(Number);
+  await expect(el("pin-coords")).toHaveText([x + 1, z - 1].join(", "));
+  await el("pin-name").pressSequentially("Mist camp");
+  await el("pin-name").press("Enter");
+  await expect(el("atlas-sites")).toContainText("Mist camp");
+  await el("rename-pin").click();
+  await el("pin-name").fill("Camp on the hill");
+  await el("save-pin").click();
+  await expect(el("atlas-sites")).not.toContainText("Mist camp");
+  await expect(el("atlas-sites")).toContainText("Camp on the hill");
+  await page.keyboard.press("Escape");
+  await expect(el("position")).toHaveText(position);
+  await page.reload();
+  await expect(el("movement-feedback")).toContainText("Old arch", { timeout: 90000 });
+  await el("open-map").click();
+  await el("atlas-saved").click();
+  await el("atlas-sites").getByText("Camp on the hill").click();
+  await el("remove-pin").click();
+  await expect(el("atlas-sites")).not.toContainText("Camp on the hill");
+  await el("map-close").click();
+  await page.keyboard.press("t");
+  await expect(el("open-map")).toBeHidden();
+  await expect(el("mini")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("Waylore lets a traveller walk the whole Bell Road and keep the tidecloak after reloading", async ({
+  page
+}, info) => {
+  test.setTimeout(150000);
+  const errors: string[] = [];
+  page.on("pageerror", e => errors.push(e.message));
+  const el = (id: string) => page.locator("#" + id);
+  const start = new Date("2026-01-03T00:00:00Z");
+  await page.clock.install({ time: start });
+  await page.goto("/Fantasy-Map-Generator/waylore/?flat=1");
+  await expect(el("position")).toHaveText(/^\d+, \d+$/, { timeout: 90000 });
+  await el("journal-toggle").click();
+  await el("world-speed").selectOption("0");
+  await el("director").uncheck();
+  await el("landing").click();
+  await expect(el("open-map")).toBeVisible();
+  await page.clock.pauseAt(new Date(start.getTime() + 120000));
+  const advance = async (ms: number) => {
+    // Keep individual input samples inside the game's catch-up window.
+    for (; ms > 0; ms -= 112) await page.clock.fastForward(Math.min(112, ms));
+  };
+  const key = (k: string) => page.keyboard.press(k);
+  await key("m");
+  await el("atlas-story").press("Enter");
+  await expect(el("story-count")).toHaveText("0/5");
+  await expect(el("wear-cloak")).toBeHidden();
+  for (const [i, title] of ["Last ferry", "High water", "An answer", "The crossing", "The tidecloak"].entries()) {
+    // Read coordinates from the journal. All movement is by keyboard.
+    await el("atlas-near").press("Enter");
+    const row = el("atlas-sites").locator('[data-kind="arch"]').filter({ hasText: "Old arch" }).first();
+    const [tx, tz] = await row.evaluate(b => [Number(b.dataset.x), Number(b.dataset.z)]);
+    await el("atlas-story").press("Enter");
+    await expect(el("next-arch")).toBeEnabled();
+    await el("next-arch").press("Enter");
+    await advance(64);
+    await expect(el("trail-map")).toBeHidden();
+    let previous = "";
+    for (let step = 0; step < 32 && !(await el("read-stone").isVisible()); step++) {
+      const position = await el("position").innerText();
+      const [x, z] = position.split(", ").map(n => Number(n) + 0.5);
+      const dx = tx - x, dz = tz - z;
+      const move: string[] = [];
+      const obstacle = previous === position;
+      previous = position;
+      if (obstacle) {
+        // Walk around the cottages on the east side of Greybridge.
+        move.push(Math.abs(dx) > Math.abs(dz) ? "s" : "d");
+      } else {
+        if (dx) move.push(dx > 0 ? "d" : "a");
+        if (dz) move.push(dz > 0 ? "s" : "w");
+      }
+      if (!move.length) break;
+      const tiles = Math.min(Math.abs(dx) || Infinity, Math.abs(dz) || Infinity);
+      for (const k of move) await page.keyboard.down(k);
+      await advance(obstacle ? 215 : Math.min(740, Math.round((tiles - 0.15) * 129 * Math.sqrt(move.length))));
+      for (const k of move) await page.keyboard.up(k);
+      await advance(48);
+    }
+    await expect(el("read-stone")).toBeVisible();
+    await key("e");
+    await advance(48);
+    await expect(el("page-title")).toHaveText(title);
+    await expect(el("story-count")).toHaveText(String(i + 1) + "/5");
+    await expect(el("pages-found")).toHaveText(String(i + 1) + "/5");
+    if (i === 0) await page.screenshot({ path: info.outputPath("first-stone.png") });
+  }
+  await expect(el("next-arch")).toBeHidden();
+  await page.screenshot({ path: info.outputPath("tidecloak.png") });
+  await el("wear-cloak").press("Enter");
+  await expect(el("wear-cloak")).toHaveText("Return to red cloak");
+  await key("m");
+  await advance(64);
+  await expect(el("read-stone")).toBeHidden();
+  await page.clock.resume();
+  await page.reload();
+  await expect(el("pages-found")).toHaveText("5/5", { timeout: 90000 });
+  await el("open-map").click();
+  await el("atlas-story").click();
+  await expect(el("wear-cloak")).toHaveText("Return to red cloak");
+  await el("wear-cloak").click();
+  await expect(el("wear-cloak")).toHaveText("Wear the tidecloak");
+  await page.getByRole("button", { name: "Last ferry" }).click();
+  await expect(el("page-title")).toHaveText("Last ferry");
+  expect(errors).toEqual([]);
+});
+test("Waylore freezes the scene for a photo and exports a clean PNG at the render size", async ({ page }, info) => {
+  test.setTimeout(135000);
+  const errors: string[] = [];
+  page.on("pageerror", e => errors.push(e.message));
+  const el = (id: string) => page.locator("#" + id);
+  const key = (k: string) => page.keyboard.press(k);
+  await page.goto("/Fantasy-Map-Generator/waylore/");
+  await expect(el("position")).toHaveText(/^\d+, \d+$/, { timeout: 90000 });
+  await expect(el("loading")).toBeHidden();
+  test.skip((await el("stage").getAttribute("data-camera")) !== "3d", "Photo mode requires WebGL 2.");
+  await el("journal-toggle").click();
+  await el("world-speed").selectOption("0");
+  await el("landing").click();
+  await expect(el("open-map")).toBeVisible();
+  await key("r");
+  await key("r");
+  await settle(page);
+  await key("k");
+  await expect(el("photo-panel")).toBeVisible();
+  await expect(el("open-map")).toBeHidden();
+  await expect(el("restore-interface")).toBeHidden();
+  const position = await el("position").innerText();
+  const health = await el("health").innerText();
+  await key("t");
+  await key("m");
+  await key("Shift");
+  await page.keyboard.down("w");
+  await el("photo-grid").click();
+  await expect(el("photo-panel")).toHaveAttribute("data-grid", "");
+  await el("photo-lens").press("End");
+  await expect(el("lens-angle")).toHaveText("90°");
+  await page.mouse.move(600, 500);
+  await page.mouse.down();
+  await page.mouse.move(709, 419, { steps: 4 });
+  await page.mouse.up();
+  await settle(page);
+  await page.keyboard.up("w");
+  await expectPausedScene(page);
+  await page.screenshot({ path: info.outputPath("framing.png") });
+  const scene = page.locator("canvas.vista");
+  const [width, height] = await scene.evaluate(c => [(c as HTMLCanvasElement).width, (c as HTMLCanvasElement).height]);
+  const photograph = async (name: string) => {
+    const pending = page.waitForEvent("download", { timeout: 10000 });
+    await el("photo-save").click();
+    const file = await pending;
+    expect(file.suggestedFilename()).toMatch(/^Waylore_x-?\d+_z-?\d+_.+\.png$/);
+    const path = info.outputPath(name + ".png");
+    await file.saveAs(path);
+    const bytes = await readFile(path);
+    expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(bytes.readUInt32BE(16)).toBe(width);
+    expect(bytes.readUInt32BE(20)).toBe(height);
+    expect(bytes.length).toBeGreaterThan(30000);
+    return bytes;
+  };
+  const portrait = await photograph("traveller");
+  await el("photo-knight").click();
+  await expect(el("photo-knight")).toHaveAttribute("aria-pressed", "false");
+  const landscape = await photograph("landscape");
+  expect(landscape.equals(portrait)).toBe(false);
+  await el("photo-reset").click();
+  await expect(el("lens-angle")).toHaveText("56°");
+  await expect(el("position")).toHaveText(position);
+  await expect(el("health")).toHaveText(health);
+  await key("Escape");
+  await expect(el("photo-panel")).toBeHidden();
+  await expect(el("open-map")).toBeVisible();
+  await expect(el("stage")).toHaveAttribute("data-camera", "3d");
+  await key("v");
+  await expect(page.locator("body")).toHaveAttribute("data-scenic", "");
+  await key("v");
+  await expect(el("open-map")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test.describe("Waylore touch controls", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
   test("portrait and landscape keep actions in reach", async ({ page }, info) => {
@@ -302,6 +547,7 @@ test.describe("Waylore touch controls", () => {
     for (const [width, height] of [
       [390, 844],
       [844, 390],
+      [640, 360],
       [320, 620],
       [768, 1024]
     ]) {
@@ -309,6 +555,28 @@ test.describe("Waylore touch controls", () => {
       await settle(page);
       await page.screenshot({ path: info.outputPath("mobile-" + width + ".png") });
       await checkLayout(page);
+      await page.locator("#open-map").tap();
+      const chart = page.locator("#atlas-chart");
+      await expect(chart).toBeInViewport();
+      await expect(page.locator("#map-close")).toBeInViewport();
+      await expect(page.locator("#atlas-story")).toBeInViewport({ ratio: 0.95 });
+      if (width === 390 && (await page.locator("#stage").getAttribute("data-camera")) === "3d") {
+        await settle(page);
+        await expectPausedScene(page);
+      }
+      await page.screenshot({ path: info.outputPath("mobile-map-" + width + ".png") });
+      if (width === 390) {
+        await chart.tap({ position: { x: 42, y: 70 } });
+        await page.locator("#pin-name").fill("Northern camp");
+        await page.locator("#save-pin").tap();
+        await expect(page.locator("#point-title")).toHaveText("Northern camp");
+        await page.locator("#remove-pin").tap();
+      }
+      await page.locator("#atlas-story").tap();
+      await expect(page.locator("#next-arch")).toBeEnabled();
+      await expect(page.locator("#next-arch")).toBeInViewport({ ratio: 0.95 });
+      await page.screenshot({ path: info.outputPath("mobile-story-" + width + ".png") });
+      await page.locator("#map-close").tap();
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator("#powers").tap();
@@ -317,24 +585,20 @@ test.describe("Waylore touch controls", () => {
     await page.screenshot({ path: info.outputPath("mobile-guide.png") });
     if ((await page.locator("#stage").getAttribute("data-camera")) === "3d") {
       // The bestiary can animate its own creature without re-rendering the world behind it.
-      const draws = await page.locator("canvas.vista").evaluate(async canvas => {
-        const gl = (canvas as HTMLCanvasElement).getContext("webgl2")!;
-        const draw = gl.drawElements;
-        let count = 0;
-        gl.drawElements = (...args) => {
-          count++;
-          return draw.apply(gl, args);
-        };
-        try {
-          for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
-          return count;
-        } finally {
-          gl.drawElements = draw;
-        }
-      });
-      expect(draws).toBe(0);
+      await expectPausedScene(page);
     }
     await page.locator("#guide-close").tap();
+    if ((await page.locator("#stage").getAttribute("data-camera")) === "3d") {
+      await page.locator("#journal-toggle").tap();
+      await page.locator("#open-photo").tap();
+      await page.locator("#photo-grid").tap();
+      await page.locator("#photo-minus").tap();
+      await page.locator("#photo-knight").tap();
+      await expect(page.locator("#photo-save")).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: info.outputPath("mobile-photo.png") });
+      await page.locator("#photo-close").tap();
+      await expect(page.locator("#photo-panel")).toBeHidden();
+    }
     await page.locator("#frontier").tap();
     await expect(page.locator("#stage")).not.toHaveAttribute("data-roaming", "");
     await expect(page.locator("#position")).toHaveText(/^\d+, \d+$/);

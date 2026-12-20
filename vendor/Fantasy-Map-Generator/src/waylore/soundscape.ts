@@ -3,6 +3,7 @@ import type { Discipline, Encounters } from "./encounters";
 type Scene = Pick<Encounters, "cast" | "wave" | "burst" | "dodgeTime" | "hurtTime" | "shards" | "blessings" | "impact">;
 interface Cues {
   dodge: boolean;
+  bell?: { id: string; pan: number };
   step?: { index: number; surface: "path" | "water" | "grass" };
 }
 interface Weather {
@@ -39,6 +40,8 @@ class Mix {
   private readonly voices = new Set<AudioScheduledSourceNode>();
   private nextWeather = 0;
   private nextBird = 3;
+  private nextBell = 0;
+  private ringing?: string;
   private active = true;
   private previous?: Scene;
   private cast?: Scene["cast"];
@@ -74,27 +77,57 @@ class Mix {
     loop.start();
   }
 
-  private voice(source: AudioScheduledSourceNode, output: AudioNode, volume: number, seconds: number, delay: number) {
+  private voice(
+    source: AudioScheduledSourceNode,
+    output: AudioNode,
+    volume: number,
+    seconds: number,
+    delay: number,
+    bus: AudioNode = this.master
+  ) {
     const start = this.context.currentTime + delay;
     const level = this.context.createGain();
     level.gain.setValueAtTime(0, start);
     level.gain.linearRampToValueAtTime(volume, start + 0.012);
     level.gain.exponentialRampToValueAtTime(0.0001, start + seconds);
-    output.connect(level).connect(this.master);
+    output.connect(level).connect(bus);
     this.voices.add(source);
     source.onended = () => this.voices.delete(source);
     source.start(start);
     source.stop(start + seconds);
   }
 
-  private tone(from: number, to: number, seconds: number, level: number, delay = 0) {
+  private tone(from: number, to: number, seconds: number, level: number, delay = 0, bus?: AudioNode) {
     if (this.voices.size >= 14) return;
     const osc = this.context.createOscillator();
     osc.type = from < 220 ? "triangle" : "sine";
     const start = this.context.currentTime + delay;
     osc.frequency.setValueAtTime(from, start);
     osc.frequency.exponentialRampToValueAtTime(to, start + seconds * 0.7);
-    this.voice(osc, osc, level, seconds, delay);
+    this.voice(osc, osc, level, seconds, delay, bus);
+  }
+
+  private ferryBell({ bell, dodge }: Cues) {
+    if (!bell) {
+      this.ringing = undefined;
+      return;
+    }
+    if (this.ringing === bell.id || dodge || this.voices.size > 6 || this.context.currentTime < this.nextBell) return;
+    this.ringing = bell.id;
+    this.nextBell = this.context.currentTime + 4;
+    const pan = this.context.createStereoPanner?.();
+    if (pan) {
+      pan.pan.value = bell.pan;
+      pan.connect(this.master);
+    }
+    // The two strokes in the ferryman's account, with shorter, slightly
+    // inharmonic upper partials. Preserve voice capacity for combat.
+    for (const delay of [0, 0.37]) {
+      const level = delay ? 0.053 : 0.069;
+      this.tone(440, 439, 1.7, level, delay, pan);
+      this.tone(884, 884, 0.94, level * 0.48, delay, pan);
+      this.tone(1181, 1180, 0.42, level * 0.34, delay, pan);
+    }
   }
 
   private rush(from: number, to: number, seconds: number, level: number) {
@@ -183,6 +216,7 @@ class Mix {
     }
     this.ambience(weather, hour);
     if (this.previous === scene) this.cues(scene, cues);
+    this.ferryBell(cues);
     this.previous = scene;
     this.impact = scene.impact;
     this.warning = cues.dodge;

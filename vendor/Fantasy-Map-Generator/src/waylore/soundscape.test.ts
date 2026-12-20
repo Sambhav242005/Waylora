@@ -17,6 +17,7 @@ class Parameter {
 }
 
 class AudioNodeStub {
+  pan = new Parameter();
   gain = new Parameter();
   frequency = new Parameter();
   onended?: () => void;
@@ -34,6 +35,7 @@ class Context {
   gains: AudioNodeStub[] = [];
   buffers: AudioNodeStub[] = [];
   tones: AudioNodeStub[] = [];
+  panners: AudioNodeStub[] = [];
   createBuffer(_channels: number, length: number) {
     return { getChannelData: () => new Float32Array(length) };
   }
@@ -50,6 +52,9 @@ class Context {
   }
   createOscillator() {
     return this.node(this.tones);
+  }
+  createStereoPanner() {
+    return this.node(this.panners);
   }
   createBiquadFilter() {
     return new AudioNodeStub();
@@ -177,6 +182,31 @@ it("sounds one dodge cue and one success chord, including on a dry frontier trip
   update();
   expect(context.tones).toHaveLength(warned + 2);
   expect(context.gains[2].gain.targets.at(-1)).toBe(0);
+});
+
+it("rings twice per approach, keeps the bell quiet across a pause and prioritises dodge warnings", async () => {
+  const { sound, scene, context, frame } = setup();
+  const approach = (id: string, pan: number, dodge = false) =>
+    sound.update(scene, undefined, 23, false, { dodge, bell: { id, pan } });
+  await sound.toggle();
+  frame();
+  approach("a", -0.75);
+  const notes = context.tones.length;
+  expect(notes).toBeGreaterThan(1);
+  expect(context.panners[0].pan.value).toBe(-0.75);
+  expect(context.tones.some(tone => tone.start.mock.calls[0][0] > 0.2)).toBe(true);
+  for (let k = 0; k < 100; k++) approach("a", 0.1);
+  frame(true);
+  context.currentTime = 12;
+  approach("a", 0.5);
+  expect(context.tones).toHaveLength(notes);
+  approach("b", 0.6, true);
+  expect(context.panners).toHaveLength(1);
+  approach("b", 0.55);
+  expect(context.panners.at(-1)!.pan.value).toBe(0.55);
+  frame();
+  approach("b", 0.7);
+  expect(context.panners).toHaveLength(2);
 });
 
 it("follows stride rather than frame count and leaves room for combat over footsteps", async () => {

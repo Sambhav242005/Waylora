@@ -20,6 +20,7 @@ import {
   roadStops
 } from "./journey";
 import { chooseDetail, defaultDetail } from "./patterns";
+import { PhotoPanel } from "./photo-panel";
 import { FrameMeter, MovementKeys, PlayClock } from "./play-loop";
 import { nearby, type RealmAction, type Site } from "./realm";
 import type { Shrine } from "./sanctuaries";
@@ -46,6 +47,8 @@ import {
   terrainAudit,
   type WorldDirection
 } from "./terrain";
+import { bearing, distance as distanceToSite, REACH } from "./trail-book";
+import { mapDialog, TrailMap } from "./trail-map";
 import { WorldClock } from "./weather";
 
 interface Design {
@@ -132,6 +135,7 @@ let explorer: Explorer | undefined;
 let simulation: WorldSimulation | undefined;
 let combat: Combat | undefined;
 let shrineGuide: ShrineGuide | undefined;
+let trailMap: TrailMap | undefined;
 let director: WorldDirector | undefined;
 const directorSwitch = $<HTMLInputElement>("director");
 const journalButton = $("journal-toggle");
@@ -231,28 +235,41 @@ $("builder-open").onclick = () => {
   description.scrollIntoView({ block: "center" });
 };
 directorSwitch.onchange = () => director?.setEnabled(directorSwitch.checked, combat?.encounters.shards ?? 0);
+const photos = new PhotoPanel(() => scenic(false));
 function scenic(enabled: boolean) {
   if (enabled) {
     if (!explorer?.in3D || view !== "explore") return;
     toggleJournal(false);
     stopTour();
+  } else if (document.body.hasAttribute("data-photo")) {
+    photos.close();
+    resetControls();
+    drag = undefined;
   }
   document.body.toggleAttribute("data-scenic", enabled);
   canvas.focus({ preventScroll: true });
 }
 $("scenic").onclick = () => scenic(true);
 $("restore-interface").onclick = () => scenic(false);
+$("open-photo").onclick = () => {
+  if (!explorer?.in3D || busy || !loading.hidden || view !== "explore" || saveConflict) return;
+  followRoad(false);
+  resetControls();
+  scenic(true);
+  photos.open(explorer);
+};
 function cameraControls() {
   const mode = explorer?.in3D ? "3d" : "2d";
   if (stage.dataset.camera === mode) return;
   meter.reset();
   if (mode === "2d" && document.body.hasAttribute("data-scenic")) scenic(false);
   stage.dataset.camera = mode;
+  $("open-photo").hidden = mode !== "3d";
   $("camera").textContent = mode === "3d" ? "2D" : "3D";
   canvas.setAttribute(
     "aria-label",
     mode === "3d"
-      ? "3D landscape. WASD to move, drag to look, Q or R to turn, Space to attack, F to slam, Shift to dodge, X for fusion, P for powers, H for shrines, V to hide or show the interface."
+      ? "3D landscape. WASD to move, drag to look, Q or R to turn, Space to attack, F to slam, Shift to dodge, X for fusion, P for powers, H for shrines, V to hide or show the interface, K for photo mode."
       : "Overhead map. Move with WASD or arrow keys."
   );
 }
@@ -300,6 +317,22 @@ $("keep-landing").onclick = () => travel(false, "keep");
 $("shore-landing").onclick = () => travel(false, "shore");
 $("grove-landing").onclick = () => travel(false, "grove");
 $("pass-landing").onclick = () => travel(false, "pass");
+function openTrailMap(read = false) {
+  const trip = explorer?.expedition;
+  if (!explorer || !trip?.location || !trailMap || view !== "explore" || busy || saveConflict) return;
+  resetControls();
+  followRoad(false);
+  if (document.body.hasAttribute("data-scenic")) scenic(false);
+  toggleJournal(false);
+  trailMap.open(trip.location, explorer.mapHeading, read);
+}
+$("open-map").onclick = () => openTrailMap();
+window.addEventListener("resize", () => trailMap?.resize());
+$("read-stone").onclick = () => openTrailMap(true);
+mapDialog.addEventListener("close", () => {
+  resetControls();
+  canvas.focus({ preventScroll: true });
+});
 function rotate(side: number) {
   explorer?.rotate(side);
   canvas.focus({ preventScroll: true });
@@ -688,25 +721,34 @@ function updateJourneyHud(): void {
     $("frontier").textContent = (roaming ? "Return" : "Frontier") + (touch.matches ? "" : " · T");
     $("frontier").title = roaming ? "Return to the campaign" : "Travel to the endless frontier · T";
   }
-  if (p && trip && roaming) {
+  if (p && trip && roaming && explorer) {
     const water = trip.field.height(p.x, p.z) < 0;
     const label = water ? "Swimming" : (trip.field.at(p.x, p.z).village ?? "Free exploration");
+    const { book } = trip;
+    const arch = book.readable(p);
     const town = trip.field.signpost(p.x, p.z);
-    compass.point();
-    let description = "Return to resume the story.";
-    if (town && town.name !== label) {
-      const dx = town.x - p.x,
-        dz = town.z - p.z;
-      compass.point(dx, dz);
-      const direction = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][
-        (Math.round((4 * Math.atan2(dx, -dz)) / Math.PI) + 8) % 8
-      ];
-      description = `${town.name + (town.keep ? " Keep" : "")} · ${Math.round(Math.hypot(dx, dz) * METRES_PER_TILE)} m ${direction}${touch.matches ? "" : " · T to return"}`;
+    const target = book.tracked;
+    if ($("read-stone").hidden === !!arch) $("read-stone").hidden = !arch;
+    if (!document.body.hasAttribute("data-scenic") && !mapDialog.open) {
+      trailMap?.mini(p, explorer.mapHeading);
     }
+    compass.point();
+    let description = book.complete ? "Return to resume the story." : "Open the map to find old arches.";
+    if (target) {
+      if (distanceToSite(p, target) > REACH) {
+        compass.point(target.x - p.x, target.z - p.z);
+        description = `${book.title(target)} · ${bearing(p, target)}`;
+      } else description = `Reached ${book.title(target)}`;
+    } else if (town && town.name !== label) {
+      compass.point(town.x - p.x, town.z - p.z);
+      description = `${town.name + (town.keep ? " Keep" : "")} · ${bearing(p, town)}${touch.matches ? "" : " · T to return"}`;
+    }
+    if (arch) description = "An inscription beneath the arch";
     if ($("objective-hud").textContent !== label) $("objective-hud").textContent = label;
     if ($("movement-feedback").textContent !== description) $("movement-feedback").textContent = description;
     return;
   }
+  if (!$("read-stone").hidden) $("read-stone").hidden = true;
   const entrance = $<HTMLButtonElement>("enter-site");
   const site = currentSite();
   const playerPos = explorer?.position();
@@ -1078,6 +1120,7 @@ async function loadWorld(design: Design): Promise<void> {
       message => ($("director-report").textContent = message)
     );
     explorer = nextExplorer;
+    trailMap = explorer ? new TrailMap(explorer.expedition.book) : undefined;
     explorer?.showQuest(questEnabled);
     simulation = nextSimulation;
     selectedStop = guide = undefined;
@@ -1493,6 +1536,21 @@ const movement: Record<string, string> = {
   arrowright: "d"
 };
 window.addEventListener("keydown", event => {
+  if (explorer?.photo.active) {
+    photos.key(event);
+    return;
+  }
+  if (mapDialog.open) {
+    if (
+      event.key.toLowerCase() === "m" &&
+      !event.repeat &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !(event.target instanceof HTMLInputElement)
+    )
+      mapDialog.close();
+    return;
+  }
   if (shrineDialog.open) {
     if (event.key.toLowerCase() === "h" && !event.repeat) shrineDialog.close();
     return;
@@ -1512,6 +1570,11 @@ window.addEventListener("keydown", event => {
     !(event.target instanceof HTMLTextAreaElement) &&
     !(event.target instanceof HTMLSelectElement)
   ) {
+    if (event.key.toLowerCase() === "k" && explorer?.in3D) {
+      event.preventDefault();
+      if (!event.repeat) $("open-photo").click();
+      return;
+    }
     if (event.key.toLowerCase() === "v" || (event.key === "Escape" && document.body.hasAttribute("data-scenic"))) {
       event.preventDefault();
       if (!event.repeat) scenic(!document.body.hasAttribute("data-scenic"));
@@ -1522,9 +1585,17 @@ window.addEventListener("keydown", event => {
       if (!event.repeat) travel(event.key.toLowerCase() === "g");
       return;
     }
+    if (explorer?.expedition.location && ["m", "e"].includes(event.key.toLowerCase())) {
+      event.preventDefault();
+      if (!event.repeat) {
+        if (event.key.toLowerCase() === "m") openTrailMap();
+        else if (explorer.expedition.book.readable(explorer.expedition.location)) openTrailMap(true);
+      }
+      return;
+    }
     if (
       explorer?.expedition.location &&
-      ["e", "b", "h"].includes(event.key.toLowerCase()) &&
+      ["b", "h"].includes(event.key.toLowerCase()) &&
       !(event.key === " " && event.target instanceof HTMLButtonElement)
     )
       return;
@@ -1660,6 +1731,8 @@ function playPaused() {
     branches.open ||
     censusDialog.open ||
     fieldGuide.open ||
+    mapDialog.open ||
+    explorer?.photo.active ||
     shrineDialog.open ||
     (document.body.hasAttribute("data-journal") &&
       (narrow.matches || (builder.open && designForm.contains(document.activeElement))))
@@ -1734,7 +1807,10 @@ function animate(time: number): void {
     const dodge = battle?.refresh(location, time) ?? false;
     if (sound.enabled && battle && simulation) {
       const weather = player.expedition.location ? undefined : simulation.weatherAt(cellAt(location.x, location.z));
-      sound.update(battle.encounters, weather, simulation.state.hour, paused, { dodge, step: player.footstep() });
+      const trip = player.expedition;
+      const bell =
+        trip.location && trip.book.bell(trip.location, player.in3D ? (player.cameraBearing * Math.PI) / 2 : 0);
+      sound.update(battle.encounters, weather, simulation.state.hour, paused, { dodge, step: player.footstep(), bell });
     }
     player.draw(dt, canvas.clientWidth, canvas.clientHeight, reducedMotion, paused ? 0 : elapsed);
     if (view === "explore") cameraControls();

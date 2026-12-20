@@ -37,6 +37,35 @@ function label(ctx: Brush, text: string, x: number, y: number, color: string) {
   ctx.fillText(text, x, y);
 }
 
+// Echo the compass diamond over the actual landmark. Combat warnings
+// take precedence over its caption and are painted on top.
+export function drawWaypoint(ctx: Brush, x: number, y: number, name?: string) {
+  ctx.save();
+  ctx.translate(Math.round(x), Math.round(y));
+  ctx.beginPath();
+  ctx.moveTo(0, -3);
+  ctx.lineTo(7, -13);
+  ctx.lineTo(0, -23);
+  ctx.lineTo(-7, -13);
+  ctx.closePath();
+  ctx.fillStyle = "#142420";
+  ctx.fill();
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = "#17201fc9";
+  ctx.stroke();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = ctx.fillStyle = "#ffda83";
+  ctx.stroke();
+  ctx.fillRect(-1.5, -14.5, 3, 3);
+  if (name) {
+    ctx.font = "600 12px 'Segoe UI', sans-serif";
+    ctx.textAlign = "center";
+    label(ctx, name, 0, -30, "#ffe3a0");
+  }
+  ctx.restore();
+}
+
 function ring(ctx: Brush, x: number, y: number, r: number, color: string) {
   ctx.beginPath();
   ctx.ellipse(x, y, r, r * 0.48, 0, 0, 2 * Math.PI);

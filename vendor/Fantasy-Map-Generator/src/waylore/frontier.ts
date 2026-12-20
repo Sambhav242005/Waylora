@@ -1,4 +1,5 @@
 import { COLUMNS, cellAt, inside, ROWS, type Terrain } from "./terrain";
+import { TrailBook } from "./trail-book";
 
 // Simulation, saved coordinates and monster districts share 128 × 128 chunks.
 export const CHUNK = 128;
@@ -33,6 +34,8 @@ export function scatter(x: number, z: number, seed: number) {
   h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
+
+const ruinCandidate = (x: number, z: number, seed: number) => scatter(x, z, seed + 12) < 0.00082;
 
 function noise(x: number, z: number, scale: number, seed: number) {
   const a = Math.floor(x / scale),
@@ -93,7 +96,7 @@ function wildCell(x: number, z: number, seed: number): Land {
           ? 3
           : 1
       : 0;
-  const ruin = height > 1 && height < 10 && stream > 0.08 && scatter(x, z, seed + 12) < 0.00082;
+  const ruin = height > 1 && height < 10 && stream > 0.08 && ruinCandidate(x, z, seed);
   return { height, biome, water, tree: ruin ? 0 : tree, road: 0, ruin };
 }
 
@@ -269,12 +272,50 @@ export class Frontier {
       }
     return false;
   }
+  canEnter(x: number, z: number) {
+    const land = this.at(x, z);
+    if (land.fortress || (land.tree && Math.hypot(x - Math.floor(x) - 0.5, z - Math.floor(z) - 0.5) < 0.14))
+      return false;
+    return !(land.village || inside(x, z)) || !this.houseAt(x, z);
+  }
   private marker?: { key: string; village: ReturnType<Frontier["nearestVillage"]> };
   signpost(x: number, z: number) {
     if (inside(x, z)) return;
     const key = chunkKey(Math.floor(x / 6), Math.floor(z / 6));
     if (this.marker?.key !== key) this.marker = { key, village: this.nearestVillage({ x, z }) };
     return this.marker.village;
+  }
+  villageAt(x: number, z: number) {
+    const { x: cx, z: cz } = crossroads(Math.floor(x / span), Math.floor(z / span), this.terrain.seed);
+    const name = this.at(cx, cz).village;
+    if (name) return { x: cx + 0.5, z: cz + 0.5, name, keep: !!this.at(cx, cz - 5).keep };
+  }
+  // On an empty chart, search out to two chunks. Only generate potential
+  // arch tiles, keeping distant samples out of the player's collision cache.
+  nearestRuin(from: Place, seen: readonly Place[]) {
+    const a = Math.floor(from.x),
+      b = Math.floor(from.z);
+    let best: Place | undefined;
+    let range = CHUNK * 2;
+    const check = (x: number, z: number) => {
+      if (inside(x, z) || !ruinCandidate(x, z, this.terrain.seed)) return;
+      const distance = Math.hypot(x + 0.5 - from.x, z + 0.5 - from.z);
+      if (distance >= range || seen.some(p => p.x === x + 0.5 && p.z === z + 0.5)) return;
+      if (!this.generate(x, z).ruin) return;
+      range = distance;
+      best = { x: x + 0.5, z: z + 0.5 };
+    };
+    check(a, b);
+    for (let r = 1; r - 0.5 < range; r++) {
+      if (inside(a - r, b - r) && inside(a + r, b + r)) continue;
+      for (let i = -r; i < r; i++) {
+        check(a + i, b - r);
+        check(a + r, b + i);
+        check(a - i, b + r);
+        check(a - r, b - i);
+      }
+    }
+    return best;
   }
   nearestVillage(from: Place, fortified = false) {
     const a = Math.floor(from.x / span),
@@ -402,6 +443,7 @@ export class Frontier {
 }
 
 export class Expedition {
+  readonly book: TrailBook;
   departures = 0;
   location?: Place;
   private last?: Place;
@@ -410,14 +452,22 @@ export class Expedition {
     return this.key || `waylore-frontier-v1-${this.field.terrain.seed}`;
   }
   private saved = "";
-  constructor(readonly field: Frontier) {}
+  constructor(readonly field: Frontier) {
+    this.book = new TrailBook(field);
+  }
   load(saveKey: string) {
+    this.location = this.last = undefined;
+    this.saved = "";
+    this.book.load(saveKey);
     this.key = `waylore-frontier-v1-${saveKey}`;
     try {
       const entry = JSON.parse(localStorage.getItem(this.key) ?? "null");
       if (!entry || ![entry.x, entry.z].every(n => Number.isFinite(n) && Math.abs(n) < 2 ** 48)) return;
       this.last = { x: entry.x, z: entry.z };
-      if (entry.active === true) this.location = this.last;
+      if (entry.active === true) {
+        this.location = this.last;
+        this.book.visit(this.location, true);
+      }
     } catch {
       /* Storage may be unavailable. */
     }
@@ -425,6 +475,7 @@ export class Expedition {
   start(origin?: Place) {
     this.departures++;
     this.location = origin ? { x: origin.x, z: origin.z } : (this.last ?? this.field.landing());
+    this.book.visit(this.location, true);
     this.save(true);
   }
   home() {
@@ -448,19 +499,12 @@ export class Expedition {
   move(dx: number, dz: number) {
     const p = this.location;
     if (!p) return;
-    const canEnter = (x: number, z: number) => {
-      const land = this.field.at(x, z);
-      return (
-        !this.field.houseAt(x, z) &&
-        !land.fortress &&
-        !(land.tree && Math.hypot(x - Math.floor(x) - 0.5, z - Math.floor(z) - 0.5) < 0.14)
-      );
-    };
     const steps = Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.14);
     for (let j = 0; j < steps; j++) {
-      if (dx && canEnter(p.x + dx / steps, p.z)) p.x += dx / steps;
-      if (dz && canEnter(p.x, p.z + dz / steps)) p.z += dz / steps;
+      if (dx && this.field.canEnter(p.x + dx / steps, p.z)) p.x += dx / steps;
+      if (dz && this.field.canEnter(p.x, p.z + dz / steps)) p.z += dz / steps;
     }
+    this.book.visit(p);
     this.save();
   }
 }

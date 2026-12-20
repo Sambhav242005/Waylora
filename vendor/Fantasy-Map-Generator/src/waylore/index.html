@@ -8,6 +8,8 @@
     <title>Waylore · The living world</title>
     <link rel="stylesheet" href="./style.css">
     <link rel="stylesheet" href="./hud.css">
+    <link rel="stylesheet" href="./trail-map.css">
+    <link rel="stylesheet" href="./photo.css">
     <script type="module" src="./main.ts"></script>
   </head>
   <body>
@@ -66,6 +68,12 @@
             <option value="reduced">Reduced motion</option>
           </select>
           <small id="motion-hint">Reduced motion keeps the camera steady and skips impact pauses.</small>
+          <button id="open-photo" type="button" class="secondary" aria-keyshortcuts="K" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+              <path d="M2 7h5l2-3h6l2 3h5v13H2Z"/><circle cx="12" cy="13" r="4"/>
+            </svg>
+            Photo mode <kbd>K</kbd>
+          </button>
           <label for="map-size">Campaign size · separate saves</label>
           <select id="map-size" disabled></select>
           <div class="atlas-links">
@@ -222,12 +230,17 @@
             <button id="shrines" class="on-foot" type="button" title="Choose a shrine to track (H)" hidden>
               <kbd>H</kbd> Shrines <b id="shrine-count"></b>
             </button>
+            <button id="read-stone" type="button" hidden><kbd>E</kbd> Read stone</button>
             <span id="drainage-readout" hidden></span>
           </div>
           <div id="mini" class="minimap" aria-hidden="true" hidden>
             <canvas id="mini-map" width="204" height="136"></canvas>
             <i id="mini-cursor"></i>
           </div>
+          <button id="open-map" type="button" aria-haspopup="dialog" aria-controls="trail-map" aria-keyshortcuts="M" title="Frontier map and The Bell Road · M">
+            <canvas id="trail-mini" width="312" height="192" aria-hidden="true"></canvas>
+            <span><kbd>M</kbd> Map <b id="pages-found" title="Inscriptions read">0/5</b></span>
+          </button>
         </div>
         <button id="disaster" type="button" hidden></button>
         <section class="battle on-foot" aria-label="Combat">
@@ -286,8 +299,100 @@
           </div>
         </div>
         <button id="restore-interface" type="button" title="Restore interface · V" aria-label="Restore interface (V)"><svg class="frame-icon" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M9 4v6H3m22 0h-6V4M3 18h6v6m10 0v-6h6"/></svg> Restore</button>
+        <section id="photo-panel" aria-label="Photo mode" hidden>
+          <div class="photo-header">
+            <div><h2>Photo mode</h2><span role="status" id="photo-status"></span></div>
+            <button type="button" id="photo-close">Done <kbd>Esc</kbd></button>
+          </div>
+          <div class="photo-controls">
+            <label class="photo-lens" for="photo-lens">View
+              <input id="photo-lens" type="range" min="30" max="90" value="56" aria-label="Field of view">
+              <output id="lens-angle" for="photo-lens">56°</output>
+            </label>
+            <div>
+              <button type="button" id="photo-minus" aria-label="Zoom out">−</button>
+              <button type="button" id="photo-plus" aria-label="Zoom in">+</button>
+              <button type="button" id="photo-reset">Reset</button>
+            </div>
+            <div>
+              <button type="button" id="photo-knight" aria-pressed="true">Knight</button>
+              <button type="button" id="photo-grid" aria-pressed="false">Grid</button>
+            </div>
+            <button type="button" id="photo-save">Save PNG</button>
+          </div>
+        </section>
       </section>
     </main>
+    <dialog id="trail-map" aria-labelledby="map-title">
+      <header>
+        <div><h2 id="map-title">Frontier map</h2><span id="atlas-location"></span></div>
+        <button id="map-close" type="button" aria-label="Close map" autofocus>Done <kbd>Esc</kbd></button>
+      </header>
+      <div class="trail-layout">
+        <div class="chart-side">
+          <div class="chart-frame">
+            <canvas id="atlas-chart" tabindex="0" width="1152" height="864"
+              aria-label="Map around you. Select the ground or use arrow keys to position a pin and Enter to name it."></canvas>
+            <span class="scale-bar" aria-hidden="true">50 m</span>
+            <svg class="map-north" viewBox="0 0 52 76" aria-hidden="true">
+              <text x="26" y="14">N</text><circle cx="26" cy="46" r="15"/>
+              <path d="M26 17 32 40 49 46 32 51 26 72 20 51 3 46 20 40Z"/>
+              <path d="M26 18V46L20 40ZM26 46L32 51 26 71ZM3 46H26L20 51ZM26 46H49L32 40Z" fill="#27443e"/>
+              <circle cx="26" cy="46" r="3"/>
+            </svg>
+          </div>
+          <div class="map-tools">
+            <button id="pin-here" type="button">Pin here</button>
+            <span id="chart-hint">Select ground to mark a place.</span>
+            <button id="clear-track" type="button" hidden>Stop tracking</button>
+          </div>
+        </div>
+        <section class="trail-ledger" aria-label="Frontier journal">
+          <nav aria-label="Map sections">
+            <button id="atlas-near" type="button">Nearby</button>
+            <button id="atlas-saved" type="button">Saved</button>
+            <button id="atlas-story" type="button">Story <b id="story-count"></b></button>
+          </nav>
+          <div id="atlas-sites" aria-label="Places"></div>
+          <div id="atlas-detail">
+            <div id="bell-invite" hidden>
+              <svg viewBox="0 0 180 70" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><use href="#ferry-bell"/></svg>
+              <div><strong>The Bell Road</strong><p>Read five stones to earn the blue tidecloak.</p></div>
+            </div>
+            <strong id="point-title"></strong>
+            <p id="point-detail"></p>
+            <div class="point-actions">
+              <button class="gold-action" id="track-point" type="button">Track</button>
+              <button id="rename-pin" type="button">Rename</button>
+              <button id="remove-pin" type="button">Remove</button>
+            </div>
+          </div>
+          <form id="new-pin" hidden>
+            <label for="pin-name">Name this pin <span id="pin-coords"></span></label>
+            <input id="pin-name" type="text" maxlength="28" autocomplete="off" placeholder="Camp" required>
+            <div class="point-actions">
+              <button class="gold-action" id="save-pin" type="submit">Save pin</button>
+              <button id="cancel-pin" type="button">Cancel</button>
+            </div>
+          </form>
+          <section id="trail-tale" hidden>
+            <p class="folio">The Bell Road</p>
+            <div id="chapters" role="group" aria-label="Inscriptions"></div>
+            <svg viewBox="0 0 180 70" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
+              <g id="ferry-bell">
+                <path d="M18 54H59V41a31 31 0 1 1 62 0V54H162M48 54V41a42 42 0 0 1 84 0V54M45 41h18m54 0h18M86 1l1 12h6l1-12"/>
+                <path d="M90 15V24m-12 22h24c-6-9-1-20-12-20S84 37 78 46Zm9 2q3 8 6 0M30 61q10-6 20 0t20 0 20 0 20 0 20 0 20 0M40 67q10-5 20 0t20 0 20 0 20 0 20 0"/>
+              </g>
+            </svg>
+            <h3 id="page-title"></h3>
+            <p id="page-text"></p>
+            <button id="next-arch" class="gold-action" type="button">Track next arch</button>
+            <button id="wear-cloak" class="gold-action" type="button">Wear the tidecloak</button>
+          </section>
+          <span id="trail-notice" role="status"></span>
+        </section>
+      </div>
+    </dialog>
     <dialog id="shrine-guide" aria-labelledby="shrine-title">
       <div class="shop-heading">
         <div><span class="folio" id="blessing-count"></span><h2 id="shrine-title">Shrines of the wilds</h2></div>

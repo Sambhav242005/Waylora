@@ -3,14 +3,16 @@ import { DRAINAGE_DEFAULTS } from "./drainage";
 import { type Encounters, POWER_INFO } from "./encounters";
 import { CHUNK, Expedition, Frontier, type Place } from "./frontier";
 import { journeyGoal, type RoadStop } from "./journey";
-import { drawCombat, drawOverlays } from "./overlays";
+import { drawCombat, drawOverlays, drawWaypoint } from "./overlays";
 import type { GraphicsSetting } from "./patterns";
+import { PhotoMode } from "./photo";
 import { Footwork } from "./play-loop";
 import type { Shrine } from "./sanctuaries";
 import { FOOT_PIXELS, stride } from "./scale";
 import { SIMULATION_DEFAULTS, type WorldSimulation } from "./simulation";
 import { Survey } from "./survey";
 import { COLUMNS, cellAt, groveNoise, inside, landColor, ROWS, riverColor, type Terrain, variation } from "./terrain";
+import { distance, REACH } from "./trail-book";
 import { Vista } from "./vista";
 import { TERRAIN_TEXELS as TEXELS } from "./waterways";
 import { weatherFront, weatherNoise } from "./weather";
@@ -392,7 +394,11 @@ export class Explorer {
   private hasFlooding = false;
   private readonly trees: Uint8Array;
   private readonly sprites = [treeSprite(1), treeSprite(2), treeSprite(3), treeSprite(4), treeSprite(5)];
-  private readonly hero = [playerSprite(false), playerSprite(true)];
+  private readonly red = [playerSprite(false), playerSprite(true)];
+  private readonly blue = [false, true].map(back => playerSprite(back, "#106583", "#3ca9bc"));
+  private get hero() {
+    return this.expedition.book.wearing ? this.blue : this.red;
+  }
   private readonly villagers = [
     playerSprite(false, "#926a32", "#f1d898", "#ead399"),
     playerSprite(false, "#92452d", "#e0aa4f", "#866131"),
@@ -433,6 +439,7 @@ export class Explorer {
   }
   readonly expedition: Expedition;
   private vista?: Vista;
+  readonly photo = new PhotoMode();
   setDetail(value: GraphicsSetting) {
     this.vista?.setDetail(value);
     this.previous = "";
@@ -456,6 +463,9 @@ export class Explorer {
   get cameraBearing() {
     return this.vista?.cameraBearing ?? 0;
   }
+  get mapHeading() {
+    return this.in3D ? (-this.cameraBearing * Math.PI) / 2 : Math.PI - this.heading;
+  }
   get bearing() {
     return this.in3D ? (this.vista?.direction ?? 0) : 0;
   }
@@ -464,7 +474,7 @@ export class Explorer {
     this.stop();
     if (enabled && !this.vista) {
       try {
-        this.vista = new Vista(this.expedition.field, assets);
+        this.vista = new Vista(this.expedition.field, this.photo, assets);
         this.canvas.before(this.vista.canvas);
       } catch (error) {
         console.warn("Using the overhead camera", error);
@@ -478,7 +488,8 @@ export class Explorer {
   }
 
   look(dx: number, dy: number) {
-    if (this.in3D) this.vista?.look(dx, dy);
+    if (this.photo.active) this.photo.look(dx, dy);
+    else if (this.in3D) this.vista?.look(dx, dy);
   }
   resetView(pitch = 0) {
     this.vista?.resetView(pitch);
@@ -489,6 +500,7 @@ export class Explorer {
   }
 
   dispose() {
+    this.photo.close();
     this.vista?.dispose();
   }
 
@@ -699,7 +711,8 @@ export class Explorer {
 
   zoom(step: number): number {
     if (this.in3D) {
-      this.vista?.zoom(step);
+      if (this.photo.active) this.photo.zoom(step);
+      else this.vista?.zoom(step);
       return this.scale;
     }
     const fit = Math.min(this.canvas.clientWidth / COLUMNS, this.canvas.clientHeight / ROWS);
@@ -824,6 +837,26 @@ export class Explorer {
       height,
       scale
     );
+    const target = this.expedition.book.tracked;
+    if (target && distance(p, target) > REACH) {
+      const path = this.expedition.book.route(p, target);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(width / 2, height / 2);
+      for (const step of path) ctx.lineTo(width / 2 + (step.x - p.x) * scale, height / 2 + (step.z - p.z) * scale);
+      ctx.setLineDash([3, 10]);
+      ctx.lineCap = "round";
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "#423320a0";
+      ctx.stroke();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#ffde83";
+      ctx.stroke();
+      ctx.restore();
+      const x = width / 2 + (target.x - p.x) * scale;
+      const y = height / 2 + (target.z - p.z) * scale;
+      drawWaypoint(ctx, x, y - 0.5 * scale, this.encounters?.threat ? undefined : target.name);
+    }
     ctx.drawImage(this.hero[this.facing], width / 2 - 12, height / 2 - 24, 24, 32);
     if (this.encounters && this.simulation)
       drawCombat(
@@ -946,6 +979,9 @@ export class Explorer {
       height,
       scale,
       this.facing,
+      trip.book.wearing,
+      trip.book.tracked?.id,
+      this.photo.revision,
       this.god?.drainage,
       this.inspected,
       animFrame
@@ -977,6 +1013,12 @@ export class Explorer {
             x: player.x,
             z: player.z,
             roaming: Boolean(trip.location),
+            tidecloak: trip.book.wearing,
+            waypoint: trip.location ? trip.book.tracked : undefined,
+            trail:
+              trip.location && trip.book.tracked && !document.body.hasAttribute("data-scenic")
+                ? trip.book.route(player, trip.book.tracked)
+                : undefined,
             heading: this.heading,
             moving: distance > 0,
             dx,
@@ -991,7 +1033,7 @@ export class Explorer {
             simulation: this.simulation,
             encounters: this.encounters,
             trackedShrine: this.trackedShrine,
-            route: this.routeHint,
+            route: this.photo.active ? [] : this.routeHint,
             goal: this.routeGoal,
             quest: this.questVisible
           },

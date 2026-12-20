@@ -522,6 +522,26 @@ export class Architecture {
       this.wall.add(x, y + 0.58, z - 0.77, 2.42, 3.32, 1.21, ash);
       this.glass.add(x, y + 1.08, z - 0.132, 1.62, 2.29, 1, "#071119");
       this.lamp.add(x, y + 2.51, z + 0.24, 0.145, 0.28, 0.14, "#6cfaff");
+    } else {
+      // The timber carries the ferry bell even on arches with fallen stones.
+      const beam = y + 1.76 * size;
+      this.wood.add(x, beam, z, 2 * size, 0.115, 0.124, timber, angle);
+      const bronze = "#b27b3e",
+        gold = "#f0bc64";
+      this.metal.add(x, beam - 0.14, z, 0.045, 0.28, 0.045, bronze);
+      this.metal.add(x, beam - 0.29, z, 0.2, 0.08, 0.2, gold);
+      this.metal.add(x, beam - 0.41, z, 0.25, 0.19, 0.25, bronze);
+      this.metal.add(x, beam - 0.52, z, 0.31, 0.065, 0.31, bronze);
+      this.metal.add(x, beam - 0.56, z, 0.37, 0.042, 0.37, gold);
+      this.metal.add(x, beam - 0.61, z, 0.072, 0.08, 0.072, bronze);
+      // A low tablet set into the foot of one column, inscribed on both faces.
+      const tx = px(0.65),
+        tz = pz(0.65);
+      this.wall.add(tx, y - 0.21, tz, 0.48, 0.57, 0.21, granite, angle);
+      this.wall.add(tx, y + 0.16, tz, 0.42, 0.51, 0.148, rim, angle);
+      this.wall.add(tx, y + 0.25, tz, 0.35, 0.24, 0.156, "#3b504d", angle);
+      for (let i = 0; i < 4; i++)
+        this.wall.add(tx, y + 0.32 - 0.047 * i, tz, i === 3 ? 0.13 : 0.248, 0.012, 0.161, gold, angle);
     }
   }
   // Width and depth follow the occupied plot. A 2.13 m door and a 0.9 m

@@ -1,5 +1,5 @@
-import { Scene, Vector3 } from "three";
-import { expect, it } from "vitest";
+import { type Mesh, Scene, Vector3 } from "three";
+import { expect, it, vi } from "vitest";
 import { CONTACT, type Monster, SWING_SECONDS } from "./encounters";
 import { type Block, creature, type TravellerAction, traveller } from "./figures";
 import { Knight } from "./knight";
@@ -52,6 +52,27 @@ it("keeps the traveller grounded at rest and alternates foot contact as the stri
   expect(second[0][1]).toBeGreaterThan(second[1][1]);
   expect(first[0][1]).toBeCloseTo(second[1][1]);
   expect(actor({ moving: false }, Math.PI / 3)).toEqual(resting);
+});
+
+it("swaps the cloak's woven design without changing the moving cloth or recolouring it every frame", () => {
+  const scene = new Scene();
+  const knight = new Knight(scene);
+  knight.pose(0, 0, 0, 0, 1, 2, 1, undefined, 0, 0, false);
+  knight.setTidecloak(false);
+  const cloth = (scene.getObjectByName("cloak") as Mesh).geometry;
+  const position = cloth.getAttribute("position").array.slice();
+  const pigment = cloth.getAttribute("color");
+  const old = pigment.array.slice();
+  knight.setTidecloak(true);
+  expect(pigment.array).not.toEqual(old);
+  expect(pigment.getZ(80)).toBeGreaterThan(pigment.getX(80));
+  expect(cloth.getAttribute("position").array).toEqual(position);
+  const changed = vi.spyOn(pigment, "setXYZ");
+  knight.setTidecloak(true);
+  expect(changed).not.toHaveBeenCalled();
+  knight.setTidecloak(false);
+  expect(pigment.array).toEqual(old);
+  knight.dispose();
 });
 
 it("aligns the 3D blade with the sweep and ground wave, then returns to the resting pose", () => {

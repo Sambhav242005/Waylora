@@ -25,9 +25,22 @@ The world generates **128 × 128 tile chunks** as you travel. Each tile spans fi
 
 Frontier villages and keeps are outdoor landmarks. The rain seal story, enterable castle and vault, shrines, weather simulation and road planner belong to the campaign. **Whole world** and **God mode** show that continent. Your campaign and frontier positions are saved separately in this browser. Combat rewards travel with you.
 
+### Frontier map and The Bell Road
+
+Press **M** or tap the small map while on the frontier. The open map pauses movement, combat and the world clock. North is up. The red arrow shows the direction of the camera in 3D and your heading overhead. The white line traces your recent walk and resets when you change landings.
+
+- Choose a place from **Nearby** and select **Track**. The gold diamond marks your destination. Follow the dotted trail around houses and trees. The trail updates as you move and can cross water. Distances are measured straight to the destination. You still steer and fight.
+- Choose **Story → Track next arch** to begin **The Bell Road**. Look for a stone arch with a bronze bell. If sound is on, listen for two strokes as you approach. Press **E** or tap **Read stone** when the prompt appears. Each of five different arches reveals a page. If the map has no lead deep inside the campaign, use **Journal → Wild landing**.
+- Read all five pages to unlock the blue and gold **tidecloak**. Switch cloaks in **Story**. This changes your appearance in both the campaign and the frontier, with no effect on combat.
+- Choose **Pin here** or tap open ground on the map to name a spot. With a keyboard, focus the map, move the pin with the arrow keys and press **Enter** to name it. **Saved** lists up to twelve pins, visited villages and keeps, and the arches you’ve read. Select a pin to rename, track or remove it.
+
+Pins, discoveries, tracking and cloak choice are saved separately for each world in this browser. **Done**, **M** or **Esc** returns to play.
+
 ## Adjust the 3D view
 
 Open **Journal → 3D graphics** to change quality while playing. The browser remembers your last choice across worlds. Press **V** to hide the controls for a clear view. **V** or **Esc** brings them back.
+
+For a still picture, press **K** in 3D or choose **Journal → Photo mode**. Time and combat pause. Drag or use the arrow keys to frame the view, and zoom with the wheel or **−** and **+**. Use **View** to widen or narrow the field of view. Toggle **Knight** for a landscape, turn on **Grid** for alignment or use **Reset** to return to your starting angle. **Save PNG** downloads the rendered scene at the current graphics resolution without the grid, controls or labels. **Done**, **K** or **Esc** restores the gameplay camera and resumes play.
 
 - **Adaptive** starts at Balanced and aims for 30 fps. It lowers scene resolution or detail during sustained slowdowns and raises them again when there’s room. Menus and text stay sharp. Try this if looking around feels choppy.
 - **High** uses finer ground relief, denser grass, reflected scenery and the most detailed lighting. This is the desktop default.
