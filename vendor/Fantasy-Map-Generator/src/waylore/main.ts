@@ -1,10 +1,11 @@
 import type { WayloreControls } from "@/services/waylore-generation";
+import { loadVistaAssets } from "./art";
 import { censusDialog, setupAtlas, stopTour, updateTour } from "./atlas";
 import { branches, enterHall, hallDialog, updateChapter } from "./chapter";
 import { Combat } from "./combat";
 import { Compass } from "./compass";
 import { WorldDirector } from "./director";
-import { DISCIPLINES } from "./encounters";
+import { type CombatAction, DISCIPLINES } from "./encounters";
 import { DEFAULT_TILE_PIXELS, Explorer } from "./explorer";
 import { fieldGuide } from "./field-guide";
 import { chunkOf } from "./frontier";
@@ -19,10 +20,11 @@ import {
   roadStops
 } from "./journey";
 import { chooseDetail, defaultDetail } from "./patterns";
+import { FrameMeter, MovementKeys, PlayClock } from "./play-loop";
 import { nearby, type RealmAction, type Site } from "./realm";
 import type { Shrine } from "./sanctuaries";
 import { storyHash } from "./save-store";
-import { METRES_PER_TILE, worldMotion } from "./scale";
+import { METRES_PER_TILE } from "./scale";
 import { ShrineGuide, shrineDialog } from "./shrine-guide";
 import { bearingTo, nearShrine, shrineState, warden } from "./shrine-hunt";
 import { type TravelChoice, type TurnAudit, type WeatherMode, WorldSimulation } from "./simulation";
@@ -101,6 +103,9 @@ const landNames = [
 ];
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const stage = $("stage");
+const loading = $("loading");
+const touch = matchMedia("(pointer: coarse)");
+const narrow = matchMedia("(max-width: 760px)");
 const compass = new Compass();
 // Context actions may wrap when a site or a quest becomes available. Keep
 // the touch pads above the actual controls, including after orientation changes.
@@ -119,7 +124,9 @@ sizeSelect.value = mapSize;
 const generate = $<HTMLFieldSetElement>("generation-actions");
 const save = $<HTMLButtonElement>("save");
 const miniCursor = $("mini-cursor");
-const keys = new Set<string>();
+const keys = new MovementKeys();
+const playClock = new PlayClock();
+const meter = new FrameMeter();
 let canvas = $<HTMLCanvasElement>("world");
 let explorer: Explorer | undefined;
 let simulation: WorldSimulation | undefined;
@@ -130,9 +137,34 @@ const directorSwitch = $<HTMLInputElement>("director");
 const journalButton = $("journal-toggle");
 const graphics = $("graphics") as HTMLSelectElement;
 graphics.value = defaultDetail();
+const motionMode = $<HTMLSelectElement>("motion-mode");
+const systemMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let reducedMotion = systemMotion.matches;
+function updateMotionPreference() {
+  reducedMotion = motionMode.value === "reduced" || (motionMode.value === "system" && systemMotion.matches);
+  document.body.toggleAttribute("data-reduced", reducedMotion);
+  playClock.reset();
+}
+try {
+  const stored = localStorage.getItem("waylore-motion");
+  if (stored === "full" || stored === "reduced") motionMode.value = stored;
+} catch {
+  /* Follow the system preference. */
+}
+motionMode.onchange = () => {
+  updateMotionPreference();
+  try {
+    localStorage.setItem("waylore-motion", motionMode.value);
+  } catch {
+    /* Keep the session choice. */
+  }
+};
+systemMotion.addEventListener("change", updateMotionPreference);
+updateMotionPreference();
 graphics.onchange = () => {
   const setting = chooseDetail(graphics.value);
   explorer?.setDetail(setting);
+  meter.reset();
 };
 const sound = new Soundscape();
 const soundButton = $<HTMLButtonElement>("sound");
@@ -156,7 +188,11 @@ soundButton.onclick = async () => {
   }
 };
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) sound.suspend();
+  last = 0;
+  if (document.hidden) {
+    resetControls();
+    sound.suspend();
+  }
 });
 window.addEventListener("pagehide", event => {
   explorer?.expedition.save(true);
@@ -165,8 +201,15 @@ window.addEventListener("pagehide", event => {
 });
 const builder = document.querySelector<HTMLDetailsElement>(".builder-panel")!;
 const designForm = $<HTMLFormElement>("design");
-designForm.addEventListener("focusin", () => {
+function resetControls() {
   keys.clear();
+  playClock.reset();
+  explorer?.stop();
+  combat?.encounters.cancelInput();
+}
+
+designForm.addEventListener("focusin", () => {
+  resetControls();
   if (following) followRoad(false);
 });
 
@@ -175,8 +218,9 @@ function toggleJournal(open: boolean) {
   journalButton.setAttribute("aria-expanded", String(open));
   journalButton.textContent = open ? "Close journal" : "Journal";
   if (open) {
+    resetControls();
     $("journal").scrollTop = 0;
-    if (matchMedia("(max-width: 760px)").matches) $("journal").scrollIntoView();
+    if (narrow.matches) $("journal").scrollIntoView();
   }
 }
 journalButton.onclick = () => toggleJournal(!document.body.hasAttribute("data-journal"));
@@ -201,6 +245,7 @@ $("restore-interface").onclick = () => scenic(false);
 function cameraControls() {
   const mode = explorer?.in3D ? "3d" : "2d";
   if (stage.dataset.camera === mode) return;
+  meter.reset();
   if (mode === "2d" && document.body.hasAttribute("data-scenic")) scenic(false);
   stage.dataset.camera = mode;
   $("camera").textContent = mode === "3d" ? "2D" : "3D";
@@ -218,7 +263,7 @@ $("camera").onclick = () => {
 };
 function travel(fromHere = false, landing?: "wild" | "keep" | "shore" | "grove" | "pass") {
   if (!explorer || busy || view !== "explore" || saveConflict) return;
-  keys.clear();
+  resetControls();
   followRoad(false);
   if (landing) {
     const trip = explorer.expedition;
@@ -264,38 +309,34 @@ $("rotate-right").onclick = () => rotate(-1);
 fieldGuide.addEventListener("close", () => canvas.focus({ preventScroll: true }));
 $("powers").onclick = () => {
   if (!explorer || !combat || busy || saveConflict || view !== "explore") return;
-  keys.clear();
+  resetControls();
   followRoad(false);
   combat.guide(explorer.combatPosition());
 };
-function attack(action: "attack" | "slam" | "fusion") {
-  if (!explorer || !combat || busy || saveConflict || view !== "explore") return;
+function combatMove(action: CombatAction) {
+  if (!explorer || !combat || view !== "explore" || playPaused()) return;
   followRoad(false);
   if (action === "fusion" && !combat.encounters.fusion) {
-    keys.clear();
+    resetControls();
     combat.guide(explorer.combatPosition(), true);
     return;
   }
-  combat.attack(explorer.combatPosition(), explorer.heading, action);
+  const { forwards, sideways } = keys.motion(explorer.bearing);
+  const heading = forwards || sideways ? Math.atan2(sideways, -forwards) : explorer.heading;
+  combat.press(explorer.combatPosition(), heading, action);
   canvas.focus({ preventScroll: true });
 }
-$("cast").onclick = () => attack("attack");
-$("slam").onclick = () => attack("slam");
-$("fusion").onclick = () => attack("fusion");
-function manualMotion(bearing: number) {
-  return worldMotion(
-    Number(keys.has("w")) - Number(keys.has("s")),
-    Number(keys.has("d")) - Number(keys.has("a")),
-    bearing
-  );
+for (const action of ["attack", "slam", "fusion", "dodge"] as const) {
+  const button = $(action === "attack" ? "cast" : action);
+  button.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    combatMove(action);
+  });
+  button.onclick = event => {
+    if (!event.detail) combatMove(action);
+  };
 }
-$("dodge").onclick = () => {
-  if (!explorer || !combat || busy || saveConflict || view !== "explore") return;
-  followRoad(false);
-  const { forwards, sideways } = manualMotion(explorer.bearing);
-  combat.encounters.dodge(forwards || sideways ? Math.atan2(sideways, -forwards) : explorer.heading);
-  canvas.focus({ preventScroll: true });
-};
 
 function trackShrine(shrine?: Shrine) {
   if (!shrineGuide) return;
@@ -313,7 +354,7 @@ function trackShrine(shrine?: Shrine) {
 shrineDialog.addEventListener("close", () => canvas.focus({ preventScroll: true }));
 $("shrines").onclick = () => {
   if (!explorer || !shrineGuide || busy || saveConflict || view !== "explore" || $("shrines").hidden) return;
-  keys.clear();
+  resetControls();
   followRoad(false);
   shrineGuide.open(explorer.position(), trackShrine, questEnabled);
 };
@@ -561,7 +602,7 @@ function followRoad(enabled: boolean): void {
 
 $("follow").onclick = () => {
   if (view !== "explore") setView("explore");
-  keys.clear();
+  resetControls();
   followRoad(!following);
   canvas.focus({ preventScroll: true });
 };
@@ -639,10 +680,12 @@ function updateJourneyHud(): void {
   const trip = explorer?.expedition,
     p = trip?.location;
   const roaming = Boolean(p) && view === "explore";
-  if (stage.hasAttribute("data-roaming") !== roaming) {
+  const input = touch.matches ? "touch" : "keyboard";
+  if (stage.hasAttribute("data-roaming") !== roaming || stage.dataset.input !== input) {
     stage.toggleAttribute("data-roaming", roaming);
-    $("roam").textContent = roaming ? "Return · T" : "Roam from here · G";
-    $("frontier").textContent = roaming ? "Return · T" : "Frontier · T";
+    stage.dataset.input = input;
+    $("roam").textContent = (roaming ? "Return" : "Roam from here") + (touch.matches ? "" : roaming ? " · T" : " · G");
+    $("frontier").textContent = (roaming ? "Return" : "Frontier") + (touch.matches ? "" : " · T");
     $("frontier").title = roaming ? "Return to the campaign" : "Travel to the endless frontier · T";
   }
   if (p && trip && roaming) {
@@ -658,7 +701,7 @@ function updateJourneyHud(): void {
       const direction = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][
         (Math.round((4 * Math.atan2(dx, -dz)) / Math.PI) + 8) % 8
       ];
-      description = `${town.name + (town.keep ? " Keep" : "")} · ${Math.round(Math.hypot(dx, dz) * METRES_PER_TILE)} m ${direction} · T to return`;
+      description = `${town.name + (town.keep ? " Keep" : "")} · ${Math.round(Math.hypot(dx, dz) * METRES_PER_TILE)} m ${direction}${touch.matches ? "" : " · T to return"}`;
     }
     if ($("objective-hud").textContent !== label) $("objective-hud").textContent = label;
     if ($("movement-feedback").textContent !== description) $("movement-feedback").textContent = description;
@@ -673,7 +716,7 @@ function updateJourneyHud(): void {
   $("claim-shrine").hidden = !canClaim;
   entrance.hidden = canClaim || questEnabled || !site || view !== "explore";
   if (site && simulation) {
-    const label = site.site === "castle" ? "Castle · E" : "Dungeon · E";
+    const label = (site.site === "castle" ? "Castle" : "Dungeon") + (touch.matches ? "" : " · E");
     if (entrance.textContent !== label) entrance.textContent = label;
     entrance.disabled = simulation.blocked(site.tile) || simulationBusy || busy || saveConflict;
   }
@@ -696,13 +739,17 @@ function updateJourneyHud(): void {
       site && view === "explore" && (!selectedStop || selectedStop.tile === site.tile)
         ? simulation?.blocked(site.tile)
           ? "The entrance is flooded."
-          : `Press E to enter ${site.name}`
+          : touch.matches
+            ? `Tap ${site.site === "castle" ? "Castle" : "Dungeon"} to enter ${site.name}.`
+            : `Press E to enter ${site.name}`
         : "";
     const guardian = scene && shrine ? warden(scene, shrine) : undefined;
     const challenge = canClaim
-      ? "Press E to claim your blessing."
+      ? touch.matches
+        ? "Tap Claim blessing at the altar."
+        : "Press E to claim your blessing."
       : guardian && guardian.hp > 0 && (nearbyShrine || guardian.mode !== "patrol")
-        ? `Defeat the ${guardian.name}. Dodge with Shift.`
+        ? `Defeat the ${guardian.name}. Dodge when the arrow turns gold.`
         : "";
     const message =
       challenge ||
@@ -734,7 +781,9 @@ function updateJourneyHud(): void {
   const prompt = simulation?.blocked(goal.tile)
     ? "The shop entrance is flooded."
     : distance <= JOURNEY_DEFAULTS.interactionRadius
-      ? "Press E or Enter shop to talk"
+      ? touch.matches
+        ? "Tap Enter shop to talk."
+        : "Press E or Enter shop to talk"
       : explorer.feedback || roadMessage || journey.dialogue;
   if ($("movement-feedback").textContent !== prompt) $("movement-feedback").textContent = prompt;
   $<HTMLButtonElement>("journey-interact").disabled =
@@ -763,7 +812,7 @@ async function flushWalking(): Promise<void> {
     saveConflict = $("simulation-status").textContent.includes("Another tab saved");
     pendingWalk = [];
     explorer.restorePlayer();
-    keys.clear();
+    resetControls();
   } finally {
     backgroundTurn = false;
     simulationBusy = false;
@@ -791,7 +840,7 @@ async function openShop(): Promise<void> {
       : `Walk closer to the marked shop in ${goal.name}.`;
     return;
   }
-  keys.clear();
+  resetControls();
   updateJourneyPanel();
   $("shop-dialogue").textContent =
     journey.phase === "pickup"
@@ -864,7 +913,7 @@ async function runSimulation(hours: number, choice?: TravelChoice, automatic = f
   backgroundTurn = automatic;
   generate.disabled = true;
   updateSimulationPanel();
-  if (!automatic) keys.clear();
+  if (!automatic) resetControls();
   const output = $("simulation-status");
   output.dataset.error = "false";
   output.textContent = "Advancing weather and water…";
@@ -939,10 +988,12 @@ function setView(next: View): void {
   $("fit-world").hidden = next === "atlas";
   $("reset").hidden = next === "atlas";
   $("drainage-readout").hidden = next !== "god";
-  keys.clear();
+  resetControls();
 }
 
 async function loadWorld(design: Design): Promise<void> {
+  const perspective = !new URLSearchParams(location.search).has("flat");
+  const assets = perspective && typeof WebGL2RenderingContext !== "undefined" ? loadVistaAssets() : undefined;
   const candidate = document.createElement("iframe");
   candidate.title = "Generated Azgaar map";
   candidate.inert = true;
@@ -1081,11 +1132,11 @@ async function loadWorld(design: Design): Promise<void> {
     $<HTMLButtonElement>("explore").disabled = !explorer;
     $<HTMLButtonElement>("god").disabled = !explorer;
     save.disabled = false;
-    explorer?.setPerspective(!new URLSearchParams(location.search).has("flat"));
+    explorer?.setPerspective(perspective, assets);
     setView(explorer ? "explore" : "atlas");
     cameraControls();
     director.setEnabled(directorSwitch.checked, combat?.encounters.shards ?? 0);
-    $("loading").hidden = true;
+    if (!explorer?.in3D) loading.hidden = true;
     builder.open = false;
     toggleJournal(false);
     stage.scrollIntoView({ block: "nearest" });
@@ -1217,7 +1268,7 @@ sizeSelect.onchange = async () => {
   }
   const url = new URL(location.href);
   url.searchParams.set("size", sizeSelect.value);
-  keys.clear();
+  resetControls();
   followRoad(false);
   await settleWalking();
   location.replace(url.href);
@@ -1264,7 +1315,7 @@ async function realmAction(action: RealmAction) {
   if (!simulation || !session || simulationBusy || busy || saveConflict) throw Error("World save unavailable.");
   simulationBusy = true;
   generate.disabled = true;
-  keys.clear();
+  resetControls();
   try {
     await session.act(action);
     director?.plan(combat?.encounters.shards ?? 0);
@@ -1289,7 +1340,7 @@ async function realmAction(action: RealmAction) {
 async function visitSite(site?: Site) {
   if (explorer?.expedition.location) return;
   if (!simulation?.realm || !site || busy || simulationBusy || questEnabled || saveConflict) return;
-  keys.clear();
+  resetControls();
   followRoad(false);
   await settleWalking();
   if (simulationBusy || saveConflict || hallDialog.open) return;
@@ -1314,7 +1365,7 @@ $("pave").onclick = async () => {
   if (explorer?.expedition.location) return;
   if (!simulation?.state.realm || !simulation.state.journey || questEnabled || busy || simulationBusy || saveConflict)
     return;
-  keys.clear();
+  resetControls();
   await settleWalking();
   setView("explore");
   const lift = simulation.state.realm.paving.includes(simulation.state.journey.tile);
@@ -1336,12 +1387,12 @@ $("world-speed").onchange = () => worldClock.reset();
 $("journey-interact").onclick = () => void openShop();
 $("interact-map").onclick = () => void openShop();
 $("close-shop").onclick = () => shop.close();
-shop.addEventListener("close", () => keys.clear());
+shop.addEventListener("close", resetControls);
 $("shop-action").onclick = async () => {
   if (!session || !simulation || simulationBusy || saveConflict) return;
   simulationBusy = true;
   generate.disabled = true;
-  keys.clear();
+  resetControls();
   $<HTMLButtonElement>("shop-action").disabled = true;
   try {
     $("shop-dialogue").textContent = await session.interact();
@@ -1527,12 +1578,12 @@ window.addEventListener("keydown", event => {
   event.preventDefault();
   stopTour();
   if (view === "explore" && event.target instanceof HTMLButtonElement) canvas.focus({ preventScroll: true });
-  keys.add(key);
+  if (!event.repeat && !playPaused()) keys.press(event.code || event.key.toLowerCase(), key);
 });
 window.addEventListener("keyup", event => {
-  keys.delete(movement[event.key.toLowerCase()]);
+  keys.release(event.code || event.key.toLowerCase());
 });
-window.addEventListener("blur", () => keys.clear());
+window.addEventListener("blur", resetControls);
 stage.addEventListener("pointerdown", event => {
   if (
     event.target !== canvas ||
@@ -1581,93 +1632,112 @@ stage.addEventListener(
 document.querySelectorAll<HTMLButtonElement>("[data-key]").forEach(button => {
   const key = button.dataset.key!;
   button.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || playPaused()) return;
+    event.preventDefault();
     button.setPointerCapture(event.pointerId);
-    keys.add(key);
+    keys.press(event.pointerId, key);
   });
-  button.addEventListener("lostpointercapture", () => keys.delete(key));
+  button.addEventListener("pointermove", event => {
+    if (!button.hasPointerCapture(event.pointerId) || playPaused()) return;
+    const over = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLButtonElement>("[data-key]");
+    if (over?.dataset.key) keys.slide(event.pointerId, over.dataset.key);
+  });
+  button.addEventListener("lostpointercapture", event => keys.release(event.pointerId));
   button.addEventListener("click", event => {
-    if (event.detail) return;
-    keys.add(key);
-    setTimeout(() => keys.delete(key), 200);
+    if (!event.detail && !playPaused()) keys.press(key, key, true);
   });
 });
+
+function playPaused() {
+  return (
+    document.hidden ||
+    !loading.hidden ||
+    busy ||
+    saveConflict ||
+    (simulationBusy && (!backgroundTurn || pendingWalk.length >= JOURNEY_DEFAULTS.tilesPerHour)) ||
+    shop.open ||
+    hallDialog.open ||
+    branches.open ||
+    censusDialog.open ||
+    fieldGuide.open ||
+    shrineDialog.open ||
+    (document.body.hasAttribute("data-journal") &&
+      (narrow.matches || (builder.open && designForm.contains(document.activeElement))))
+  );
+}
 
 let last = 0;
 const perf = $("performance");
 perf.hidden = !new URLSearchParams(location.search).has("performance");
-let sampleStart = 0,
-  frames = 0,
-  slowest = 0;
 function animate(time: number): void {
+  // Give the browser a paint before the first WebGL draw compiles the scene.
+  if (!loading.hidden && explorer?.in3D && view === "explore" && !loading.dataset.lighting) {
+    loading.dataset.lighting = "true";
+    loading.textContent = "Lighting the landscape…";
+    requestAnimationFrame(animate);
+    return;
+  }
+  const paused = playPaused();
   if (!perf.hidden) {
-    if (last && !document.hidden) {
-      frames++;
-      slowest = Math.max(slowest, time - last);
-    }
-    if (time - sampleStart >= 2000) {
-      perf.textContent = `${Math.round((frames * 1000) / (time - sampleStart))} fps · longest frame ${Math.round(slowest)} ms · weather ${session?.weatherThread ?? "loading"} · ${explorer?.tileScale.toFixed(1) ?? "0"} px/tile`;
-      frames = slowest = 0;
-      sampleStart = time;
+    if (paused || !last || view === "atlas" || !explorer) meter.reset();
+    else {
+      const sample = meter.sample(time - last);
+      if (sample)
+        perf.textContent = `${sample.fps} fps · p95 ${sample.p95} ms · longest ${sample.longest} ms · weather ${session?.weatherThread ?? "loading"} · ${explorer.renderStatus}`;
     }
   }
-  const elapsed = Math.max(0, Math.min(0.5, (time - last) / 1000));
-  const dt = Math.min(0.05, elapsed);
+  const elapsed = last ? Math.max(0, Math.min(0.5, (time - last) / 1000)) : 0;
   last = time;
-  const editing =
-    builder.open && document.body.hasAttribute("data-journal") && designForm.contains(document.activeElement);
   if (
     worldClock.tick(
       elapsed,
       Number($<HTMLSelectElement>("world-speed").value),
-      Boolean(
-        simulation &&
-          !document.hidden &&
-          !busy &&
-          !simulationBusy &&
-          !saveConflict &&
-          !shop.open &&
-          !hallDialog.open &&
-          !branches.open &&
-          !censusDialog.open &&
-          !fieldGuide.open &&
-          !shrineDialog.open &&
-          !editing &&
-          !pendingWalk.length
-      )
+      Boolean(simulation && !paused && !simulationBusy && !pendingWalk.length)
     )
   )
     void runSimulation(1, undefined, true);
   if (view !== "atlas" && explorer && canvas.clientWidth && canvas.clientHeight) {
-    const paused =
-      (simulationBusy && (!backgroundTurn || pendingWalk.length >= JOURNEY_DEFAULTS.tilesPerHour)) ||
-      shop.open ||
-      hallDialog.open ||
-      branches.open ||
-      censusDialog.open ||
-      fieldGuide.open ||
-      shrineDialog.open ||
-      editing ||
-      busy ||
-      saveConflict;
+    if (paused) {
+      playClock.reset();
+      explorer.stop();
+      combat?.encounters.cancelInput();
+    }
     if (censusDialog.open && following) followRoad(false);
     updateTour(explorer, elapsed);
     if (following && (keys.size || saveConflict || document.hidden || shop.open || hallDialog.open || branches.open))
       followRoad(false);
     if (following) updateRoadGuide();
-    const { forwards, sideways } = paused
-      ? { forwards: 0, sideways: 0 }
-      : following
-        ? { forwards: -Math.trunc(nextStep / COLUMNS), sideways: nextStep % COLUMNS }
-        : manualMotion(explorer.bearing);
-    const combatTime = paused || document.hidden || view !== "explore" ? 0 : dt;
-    const dodgeSeconds = Math.min(combatTime, combat?.encounters.dodgeTime ?? 0);
-    if (view === "explore" && combat) {
-      combat.encounters.travel(explorer.expedition);
-      combat.update(combatTime, explorer.combatPosition(), time);
+    const player = explorer;
+    const battle = view === "explore" ? combat : undefined;
+    battle?.encounters.travel(player.expedition);
+    const dt = playClock.advance(
+      paused ? 0 : elapsed,
+      step => {
+        const manual = keys.motion(player.bearing);
+        keys.advance(step);
+        const forward = following ? -Math.trunc(nextStep / COLUMNS) : manual.forwards;
+        const right = following ? nextStep % COLUMNS : manual.sideways;
+        player.move(step, forward, right, following);
+        if (battle) {
+          if (player.expedition.location) battle.encounters.travel(player.expedition);
+          battle.tick(step, player.combatPosition());
+        }
+        if (following) {
+          if (player.feedback) followRoad(false);
+          else updateRoadGuide();
+        }
+        return battle?.encounters.impact;
+      },
+      reducedMotion
+    );
+    const location = player.combatPosition();
+    const dodge = battle?.refresh(location, time) ?? false;
+    if (sound.enabled && battle && simulation) {
+      const weather = player.expedition.location ? undefined : simulation.weatherAt(cellAt(location.x, location.z));
+      sound.update(battle.encounters, weather, simulation.state.hour, paused, { dodge, step: player.footstep() });
     }
-    explorer.draw(dt, forwards, sideways, canvas.clientWidth, canvas.clientHeight, dodgeSeconds);
+    player.draw(dt, canvas.clientWidth, canvas.clientHeight, reducedMotion, paused ? 0 : elapsed);
     if (view === "explore") cameraControls();
-    if (following && explorer.feedback) followRoad(false);
     const walked = explorer.takeWalkedTiles();
     if (simulation?.state.journey) pendingWalk.push(...walked);
     if (
@@ -1675,7 +1745,7 @@ function animate(time: number): void {
       !paused &&
       !simulationBusy &&
       (pendingWalk.length + simulation.state.journey.remainder >= JOURNEY_DEFAULTS.tilesPerHour ||
-        (pendingWalk.length && !forwards && !sideways && !dodgeSeconds))
+        (pendingWalk.length && !following && !keys.size && !battle?.encounters.dodgeTime))
     )
       void flushWalking();
     const trip = view === "explore" ? explorer.expedition.location : undefined;
@@ -1701,8 +1771,6 @@ function animate(time: number): void {
     } else if (simulation) {
       const i = Math.floor(inspection?.z ?? position.z) * COLUMNS + Math.floor(inspection?.x ?? position.x);
       const weather = simulation.weatherAt(i);
-      if (sound.enabled && combat && view === "explore")
-        sound.update(combat.encounters, weather, simulation.state.hour, paused || document.hidden);
       const forecast = [1, 2, 3]
         .map(hour => `${Math.round(simulation!.weatherAt(i, simulation!.state.hour + hour).chance * 100)}%`)
         .join(" / ");
@@ -1711,6 +1779,10 @@ function animate(time: number): void {
     }
     miniCursor.style.left = `${((inspection?.cameraX ?? position.x) * 100) / COLUMNS}%`;
     miniCursor.style.top = `${((inspection?.cameraZ ?? position.z) * 100) / ROWS}%`;
+  }
+  if (!loading.hidden && explorer) {
+    loading.hidden = true;
+    last = 0;
   }
   requestAnimationFrame(animate);
 }
@@ -1747,7 +1819,7 @@ loadWorld(previous ?? starter)
       }
     }
     status(error instanceof Error ? error.message : "Could not open Azgaar.", true);
-    $("loading").textContent = $("status").textContent;
+    loading.textContent = $("status").textContent;
     toggleJournal(true);
   })
   .finally(() => {

@@ -16,9 +16,9 @@ import {
   Texture,
   TorusGeometry
 } from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import type { VistaAssets } from "./art";
 import { type Frontier, plot, scatter } from "./frontier";
-import { art, type Landscape, type Materials } from "./landscape";
+import type { Landscape, Materials } from "./landscape";
 import { Provisions } from "./provisions";
 import { frontage } from "./scenery";
 import type { WorldSimulation } from "./simulation";
@@ -222,9 +222,10 @@ export class Architecture {
     scene: Scene,
     private readonly field: Frontier,
     maps: Materials,
-    clock: { value: number }
+    clock: { value: number },
+    assets: VistaAssets
   ) {
-    this.provisions = new Provisions(scene, clock);
+    this.provisions = new Provisions(scene, clock, assets);
     this.wall = new Instances(scene, new BoxGeometry(), masonry(maps), 6500);
     const limewash = () => {
       const material = new MeshStandardMaterial({
@@ -335,25 +336,21 @@ export class Architecture {
       this.wheels,
       this.banners
     ];
-    new GLTFLoader().load(
-      `${art}gate.gltf`,
-      model => {
-        if (this.disposed) {
-          release(model.scene);
-          return;
-        }
-        this.gate = model.scene;
-        this.gate.scale.setScalar(0.58);
-        this.gate.visible = false;
-        this.gate.traverse(child => {
-          child.castShadow = true;
-          child.receiveShadow = true;
-        });
-        scene.add(this.gate);
-      },
-      undefined,
-      () => console.warn("Castle door unavailable. Using timber gates.")
-    );
+    void assets.gate.then(model => {
+      if (!model) return;
+      if (this.disposed) {
+        release(model.scene);
+        return;
+      }
+      this.gate = model.scene;
+      this.gate.scale.setScalar(0.58);
+      this.gate.visible = false;
+      this.gate.traverse(child => {
+        child.castShadow = true;
+        child.receiveShadow = true;
+      });
+      scene.add(this.gate);
+    });
   }
 
   private wagon(x: number, y: number, z: number, angle: number, waiting: boolean) {

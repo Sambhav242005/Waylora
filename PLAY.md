@@ -29,11 +29,14 @@ Frontier villages and keeps are outdoor landmarks. The rain seal story, enterabl
 
 Open **Journal → 3D graphics** to change quality while playing. The browser remembers your last choice across worlds. Press **V** to hide the controls for a clear view. **V** or **Esc** brings them back.
 
+- **Adaptive** starts at Balanced and aims for 30 fps. It lowers scene resolution or detail during sustained slowdowns and raises them again when there’s room. Menus and text stay sharp. Try this if looking around feels choppy.
 - **High** uses finer ground relief, denser grass, reflected scenery and the most detailed lighting. This is the desktop default.
 - **Balanced** lowers reflection and lighting resolution and reduces the number of grass blades and particles. This is the default on touch devices.
 - **Fast** reduces resolution and foliage, keeps moving water and soft shadows, and skips the extra reflection and lighting passes.
 
 The extra lighting pass adds contact shadows, sunlight through haze and one diffuse bounce from surfaces visible on screen. It needs a compatible WebGL 2 device and a supported canvas size. Water reflects the scene at sea level. Shallow floodwater on higher ground uses a wet surface shader. Small ground details are visual and leave movement, collision and saved elevations unchanged.
+
+**Journal → Motion** follows your device preference by default. **Full motion** eases the camera ahead as you move and gives hits a brief pause and camera nudge. **Reduced motion** turns off those effects and makes camera turns and zoom changes immediate. The game remembers your choice.
 
 ## Powers and creatures
 
@@ -41,9 +44,11 @@ Press **P** to pause and inspect nearby creatures. Choose one or two powers. Cho
 
 - **Space** swings a **Sweep** through nearby enemies in a forward arc of 1.5 tiles. With a more distant enemy in range the same button changes to **Cast**. With no target you can practice a sweep in the direction you face.
 - **F** triggers **Slam**. A shockwave spreads out three tiles and stuns creatures it hits. Magic increases its reach to four tiles. Machines shorten its recovery, Aura grants protection, Alchemy drains health and Summoning adds a second pulse.
-- **Shift** dodges about two tiles in your movement direction. With no movement key held, you dodge forward. A red arrow beside you points toward the attacker. Dodge as it turns gold to avoid the strike. The protection lasts 0.36 seconds. Terrain still blocks you and disasters can still hurt you.
+- **Shift** dodges about two tiles in your movement direction. With no movement key held, you dodge forward. Watch the arrow beside you and the bar above your actions. When a dodge can cover the incoming strike, the arrow turns gold, a second notch appears and **Dodge now!** lights up. **Move clear!** means you’ll recover too late to dodge. Protection lasts 0.36 seconds. Terrain still blocks you and disasters can still hurt you.
 
-In 3D, use the wheel or − and + to change your distance from the knight. Drag to aim the camera. Q and R return to a compass heading. A gold diamond beneath the compass marks a village or a tracked destination when it is ahead. Press **V** for a clear view, then **V** or **Esc** to restore the controls. Time and combat continue while the interface is hidden. When you pass under the keep, the roof cuts away to show the courtyard. Press **E** at the marked entrance to explore the interior.
+You can press your next combat action up to **150 milliseconds early**. A highlight marks the queued action. Your last valid press wins. A queued dodge keeps the direction you chose, while an attack checks range and cover again when it starts. Opening the powers guide clears the queue.
+
+In 3D, use the wheel or − and + to change your distance from the knight. Drag to aim the camera. Q and R return to a compass heading. A gold diamond beneath the compass marks a village or tracked destination. If it’s off the strip, follow the gold chevron left or right until the diamond lines up with the centre needle. Press **V** for a clear view, then **V** or **Esc** to restore the controls. Time and combat continue while the interface is hidden. When you pass under the keep, the roof cuts away to show the courtyard. Press **E** at the marked entrance to explore the interior.
 
 | Discipline | Effect | Strong against |
 | --- | --- | --- |
@@ -74,7 +79,7 @@ New characters and older saves start fully charged. Recharge by landing a normal
 | Machines + Summoning | Brass Swarm | Divide three drone strikes between nearby foes |
 | Alchemy + Summoning | Thorn Grove | Bind and drain up to three enemies |
 
-Use the **speaker** in the top bar to enable wind, rain, birds and combat sounds. Sound starts muted and pauses while the guide is open.
+Use the **speaker** in the top bar to enable wind, rain, birds and combat sounds. Listen for the dodge cue and a separate chime when you avoid a strike. In 3D, footsteps change between grass, paths and water. Sound starts muted and pauses while the guide is open.
 
 ## Shrine expeditions
 
@@ -104,13 +109,13 @@ Choose **Inspect** on a warning to see its location. Orange ground marks an appr
 
 **Campaign size** changes the dimensions of the mapped continent. Both sizes have an endless frontier. Large (918 × 612 tiles) is the default. Choose Classic (612 × 408 tiles) to resume an older save. The two sizes keep separate weather, travel and story progress. Bookmark the URL to return to your chosen size.
 
-Touch controls offer the same movement, camera and combat actions. Trees fade when they obscure the character. Buildings, steep ground and deep water block movement.
+On touch screens, slide between movement arrows to steer without lifting your finger. Use a second finger to attack or dodge. The numbers on Slam and Dodge show seconds left before reuse. Trees fade when they obscure the character. Buildings, steep ground and deep water block movement in the campaign.
 
 Open **Settlement atlas** to search all cities and towns, including those without a road. Select a name for a close look at that place, or choose **World tour** to visit each settlement in population order. The camera moves independently of the player. Use the arrows to change stops, pause to look around, or press Escape to end the tour.
 
 **Save CSV** exports the filtered atlas. Population estimates come from Azgaar's urban population scale. The game labels capitals as cities and other settlements as towns. The atlas counts each generated roadside building tile and resident marker once, even if floodwater temporarily hides a character. The keep and vault are separate landmarks. Farm counts describe plots. People per roof measures map compression, and a blank ratio means no roof tiles were generated. See the [Classic starter world census](docs/Alder-Reach-31821.csv).
 
-Walking saves at the end of each travel hour and when you stop. The simulation uses a background worker when available. Open the [performance display](http://127.0.0.1:8127/Fantasy-Map-Generator/waylore/?performance=1) to see the frame rate, longest frame over the last two seconds, weather thread and zoom level.
+Walking saves at the end of each travel hour and when you stop. The simulation uses a background worker when available. Open the [performance display](http://127.0.0.1:8127/Fantasy-Map-Generator/waylore/?performance=1) to see frame rate, p95 frame time and the longest frame over each two-second sample. A p95 of 33 ms means 95% of frames took 33 ms or less. The display also shows the weather thread and either the current 3D detail and resolution or the overhead zoom level.
 
 Use **Visit … valley** or **Explore a biome** to inspect another location in God mode. The character stays where you left them. Small streams are shallow and narrow. Wider channels leave room for the existing road to cross on a bridge.
 

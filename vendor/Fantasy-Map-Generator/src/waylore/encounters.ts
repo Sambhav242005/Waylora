@@ -6,6 +6,11 @@ import { COLUMNS, cellAt, inside, ROWS, type Terrain, variation } from "./terrai
 
 export const DISCIPLINES = ["Magic", "Aura", "Machines", "Alchemy", "Summoning"] as const;
 export type Discipline = (typeof DISCIPLINES)[number];
+export type CombatAction = "attack" | "slam" | "fusion" | "dodge";
+export interface Impact {
+  kind: "slash" | "bolt" | "slam" | "fusion" | "dodge" | "hurt";
+  age: number;
+}
 
 interface Power {
   color: string;
@@ -87,11 +92,18 @@ export const MELEE_RANGE = 1.5;
 export const SWING_SECONDS = 0.28;
 export const HURT_SECONDS = 0.25;
 export const DODGE_SECONDS = 0.36;
+const INPUT_WINDOW = 0.15;
 export const CLAIM_RANGE = 1.6;
 const SLASH_SECONDS = 0.36;
 const SLASH_COSINE = Math.cos((75 * Math.PI) / 180);
 const WAVE_SECONDS = 0.72;
 const ECHO_START = 0.78;
+export const CONTACT = { slash: 0.42, bolt: 0.68 };
+
+function crosses(action: Pick<Action, "time" | "duration">, fraction: number, dt: number) {
+  const until = action.time - action.duration * (1 - fraction);
+  return until > 1e-8 && until <= dt + 1e-8;
+}
 
 export function waveRadius(wave: Wave): number {
   const progress = 1 - wave.time / wave.duration;
@@ -100,6 +112,8 @@ export function waveRadius(wave: Wave): number {
 }
 
 export const windupSeconds = (m: Monster) => (m.guardian ? 0.95 : m.mouth === "beak" ? 0.52 : 0.78);
+export const strikeReach = (m: Monster) =>
+  m.powers.includes("Magic") ? 4.5 : m.guardian ? 1.46 : m.mouth === "maw" ? 1.18 : 1.03;
 const center = (i: number) => ({ x: (i % COLUMNS) + 0.5, z: Math.floor(i / COLUMNS) + 0.5 });
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 const countdown = (value: number, dt: number) => (value <= dt + 1e-8 ? 0 : value - dt);
@@ -326,7 +340,11 @@ export class Encounters {
     const wild = !!p && !inside(p.x, p.z);
     if (this.wild !== wild || this.departure !== trip.departures) {
       this.departure = trip.departures;
+      this.cancelInput();
       this.cast = this.wave = this.burst = this.echo = this.familiar = undefined;
+      this.impact = undefined;
+      this.message = "";
+      this.reactions.clear();
       this.waveHits.clear();
       this.dodgeTime = 0;
       this.wild = wild;
@@ -354,15 +372,18 @@ export class Encounters {
   dodgeCooldown = 0;
   private dodgeDuration = 1;
   private readonly waveHits = new Set<Monster>();
+  private readonly reactions = new Map<Monster, number>();
   ward = 0;
   grace = 0;
   hurtTime = 0;
+  impact?: Impact;
   cast?: Cast;
   wave?: Wave;
   familiar?: Point;
   private echo?: Monster;
   private time = 0;
   private readonly key: string;
+  private pending?: { action: CombatAction; heading: number };
 
   constructor(
     private readonly land: Ground,
@@ -496,7 +517,7 @@ export class Encounters {
       this.message = "Equip two powers to combine them.";
       return false;
     }
-    if (this.burst || this.cast || this.wave || this.dodgeTime) {
+    if (this.delay("fusion")) {
       this.message = "Finish your current move first.";
       return false;
     }
@@ -544,6 +565,71 @@ export class Encounters {
     return true;
   }
 
+  get buffered() {
+    return this.pending?.action;
+  }
+
+  get aim() {
+    const { cast, burst } = this;
+    if (cast) return Math.atan2(cast.toX - cast.x, cast.toZ - cast.z);
+    const target = burst?.targets[0];
+    if (target && burst?.art.range) return Math.atan2(target.x - burst.x, target.z - burst.z);
+    return undefined;
+  }
+
+  get threat() {
+    let first: Monster | undefined;
+    for (const m of this.monsters) {
+      if (m.hp && m.windup && (!first || m.windup < first.windup)) first = m;
+    }
+    return first;
+  }
+
+  defense(foe: Monster) {
+    const remaining = foe.windup;
+    if (this.dodgeTime + 1e-8 >= remaining || this.grace > remaining) return "covered";
+    if (remaining > DODGE_SECONDS + 1e-8) return "windup";
+    const wait = this.delay("dodge");
+    if (wait >= remaining - 1e-8) return "move";
+    if (wait > INPUT_WINDOW + 1e-8) return "windup";
+    return this.buffered === "dodge" ? "queued" : "dodge";
+  }
+
+  cancelInput() {
+    this.pending = undefined;
+  }
+
+  private delay(action: CombatAction) {
+    const recovery =
+      action === "attack"
+        ? this.cooldown
+        : action === "slam"
+          ? this.slamCooldown
+          : action === "dodge"
+            ? this.dodgeCooldown
+            : 0;
+    return Math.max(recovery, this.cast?.time ?? this.wave?.time ?? this.burst?.time ?? this.dodgeTime);
+  }
+
+  press(action: CombatAction, player: Point, heading: number, blocked?: Blocked): boolean {
+    if (!Number.isFinite(heading)) return false;
+    const delay = this.delay(action);
+    if (delay > 0 && delay <= INPUT_WINDOW + 1e-8 && (action !== "fusion" || (this.charge === 100 && this.fusion))) {
+      this.pending = { action, heading };
+      return true;
+    }
+    const accepted =
+      action === "dodge"
+        ? this.dodge(heading)
+        : action === "slam"
+          ? this.slam(player, blocked)
+          : action === "fusion"
+            ? this.unleash(player, blocked)
+            : this.attack(player, blocked, heading);
+    if (accepted) this.cancelInput();
+    return accepted;
+  }
+
   get readiness(): number {
     if (this.burst) return 1 - this.burst.time / this.burst.duration;
     if (this.wave) return 1 - this.wave.time / this.wave.duration;
@@ -563,7 +649,7 @@ export class Encounters {
   }
 
   dodge(heading: number): boolean {
-    if (!Number.isFinite(heading) || this.dodgeCooldown || this.cast || this.wave || this.burst) return false;
+    if (!Number.isFinite(heading) || this.delay("dodge")) return false;
     this.dodgeHeading = heading;
     this.dodgeTime = DODGE_SECONDS;
     this.dodgeDuration = 1.35 * (this.blessings.includes("Machines") ? 0.75 : 1);
@@ -581,6 +667,7 @@ export class Encounters {
 
   equip(powers: Discipline[]): void {
     if (!validPowers(powers)) throw Error("Choose one or two different disciplines.");
+    this.cancelInput();
     this.powers = [...powers];
     if (!powers.includes("Summoning")) this.familiar = undefined;
     this.revision++;
@@ -601,7 +688,7 @@ export class Encounters {
   }
 
   attack(player: Point, blocked?: Blocked, heading?: number): boolean {
-    if (this.cooldown || this.wave || this.burst || this.dodgeTime) return false;
+    if (this.delay("attack")) return false;
     const nearest = this.target(player, blocked);
     const target = nearest && distance(player, nearest) <= this.range ? nearest : undefined;
     if (!target) {
@@ -647,22 +734,14 @@ export class Encounters {
   }
 
   slam(player: Point, blocked?: Blocked): boolean {
-    if (
-      this.slamCooldown ||
-      this.cast ||
-      this.wave ||
-      this.burst ||
-      this.dodgeTime ||
-      (inside(player.x, player.z) && blocked?.(cellAt(player.x, player.z)))
-    )
-      return false;
+    if (this.delay("slam") || (inside(player.x, player.z) && blocked?.(cellAt(player.x, player.z)))) return false;
     const { x, z } = player;
     const powers = [...this.powers];
     this.wave = { x, z, radius: this.slamRadius, time: WAVE_SECONDS, duration: WAVE_SECONDS, powers, echo: false };
     this.slamDuration = powers.includes("Machines") ? 2.6 : 4;
     this.slamCooldown = this.slamDuration;
     if (powers.includes("Aura")) this.ward = Math.max(2.5, this.ward);
-    this.message = "Ground slam";
+    if (this.impact?.kind !== "dodge") this.message = "Ground slam";
     return true;
   }
 
@@ -684,6 +763,7 @@ export class Encounters {
         continue;
       this.waveHits.add(m);
       if (!wave.charged) {
+        this.impact = { kind: "slam", age: 0 };
         this.charge = Math.min(100, this.charge + 30);
         wave.charged = true;
       }
@@ -702,17 +782,31 @@ export class Encounters {
     m.recovery = Math.max(m.recovery, seconds);
   }
 
+  // Damage is authoritative as soon as the player acts. Only the visible
+  // health, recoil and death animation wait for the sword or spell to arrive.
+  displayHP(m: Monster) {
+    return this.reactions.get(m) ?? m.hp;
+  }
+
+  private contact(kind: "slash" | "bolt" | "fusion") {
+    this.impact = { kind, age: 0 };
+    for (const m of this.reactions.keys()) m.hit = 0.16;
+    this.reactions.clear();
+  }
+
   private hit(m: Monster, base: number, powers = this.powers): void {
     const factor = affinity(powers, m.powers);
     const damage = Math.min(m.hp, Math.round(base * factor * (m.ward ? 0.5 : 1)));
+    if (this.cast?.time || this.burst) this.reactions.set(m, m.hp);
+    else m.hit = 0.16;
     m.hp -= damage;
     if (m.den) this.hunt?.record(m);
-    m.hit = 0.16;
     if (m.mode === "patrol") m.mode = "chase";
     if (powers.includes("Alchemy")) this.hp = Math.min(100, this.hp + Math.ceil(damage / 3));
     const detail = factor > 1 ? "Strong hit" : factor < 1 ? "Resisted" : "Hit";
     this.message = `${detail} · ${m.name} −${damage} HP`;
     if (!m.hp) {
+      m.windup = m.swing = 0;
       const loot = m.guardian ? 4 : m.powers.length;
       this.shards += loot;
       this.hp = Math.min(100, this.hp + (this.blessings.includes("Alchemy") ? 17 : 14));
@@ -725,9 +819,11 @@ export class Encounters {
     if (this.grace || !Number.isFinite(amount) || amount <= 0) return;
     const damage = Math.ceil(amount * (this.ward ? 0.5 : 1));
     this.hurtTime = HURT_SECONDS;
+    this.impact = { kind: "hurt", age: 0 };
     this.hp -= damage;
     this.message = `${reason} · −${damage} HP`;
     if (this.hp <= 0) {
+      this.cancelInput();
       this.hp = 100;
       this.grace = 6;
       this.message = `Revived${this.shards ? " · −1 shard" : ""} · protected for 6s`;
@@ -745,11 +841,25 @@ export class Encounters {
   update(dt: number, player: Point, blocked?: Blocked): void {
     if (!Number.isFinite(dt) || dt <= 0) return;
     // Bound each movement step so neither a slope nor a blocked tile can be skipped.
-    for (let left = Math.min(dt, 10); left > 1e-8; left -= 0.1) this.tick(Math.min(0.1, left), player, blocked);
+    for (let left = Math.min(dt, 10); left > 1e-8; ) {
+      const wait = this.pending && this.delay(this.pending.action);
+      const step = Math.min(0.1, left, wait || left);
+      this.tick(step, player, blocked);
+      left -= step;
+      const next = this.pending;
+      if (next && !this.delay(next.action)) {
+        this.cancelInput();
+        this.press(next.action, player, next.heading, blocked);
+      }
+    }
   }
 
   private tick(dt: number, player: Point, blocked?: Blocked): void {
     this.time += dt;
+    if (this.impact) {
+      this.impact.age += dt;
+      if (this.impact.age >= 0.24) this.impact = undefined;
+    }
     const dodgeWindow = this.dodgeTime;
     this.dodgeTime = countdown(this.dodgeTime, dt);
     this.dodgeCooldown = countdown(this.dodgeCooldown, dt);
@@ -759,11 +869,15 @@ export class Encounters {
     this.ward = countdown(this.ward, dt);
     this.grace = countdown(this.grace, dt);
     if (this.burst) {
+      if (this.reactions.size && crosses(this.burst, 0.32, dt)) this.contact("fusion");
       this.burst.time = countdown(this.burst.time, dt);
       if (!this.burst.time) this.burst = undefined;
     }
     if (this.wave) this.advanceWave(this.wave, dt, blocked);
-    if (this.cast) this.cast.time = countdown(this.cast.time, dt);
+    if (this.cast) {
+      if (this.cast.hit && crosses(this.cast, CONTACT[this.cast.kind], dt)) this.contact(this.cast.kind);
+      this.cast.time = countdown(this.cast.time, dt);
+    }
     if (this.cast && !this.cast.time) {
       if (this.echo?.hp && distance(player, this.echo) < 11 && clear(this.land, player, this.echo, blocked, this.field))
         this.hit(this.echo, 9, this.cast.powers);
@@ -778,7 +892,14 @@ export class Encounters {
     }
     const safe = distance(player, this.spawn) < 3 || this.grace > 0;
     for (const m of this.monsters) {
-      if (!m.hp || Math.abs(player.x - m.x) > 48 || Math.abs(player.z - m.z) > 48) continue;
+      if (!m.hp) continue;
+      if (Math.abs(player.x - m.x) > 48 || Math.abs(player.z - m.z) > 48) {
+        if (m.windup) {
+          m.windup = 0;
+          m.mode = "patrol";
+        }
+        continue;
+      }
       m.hit = countdown(m.hit, dt);
       m.swing = countdown(m.swing, dt);
       m.ward = countdown(m.ward, dt);
@@ -786,7 +907,7 @@ export class Encounters {
       if (m.mode === "stunned" && m.recovery) continue;
       const home = m.den ?? center(m.id);
       const d = distance(m, player);
-      const reach = m.powers.includes("Magic") ? 4.5 : m.guardian ? 1.46 : m.mouth === "maw" ? 1.18 : 1.03;
+      const reach = strikeReach(m);
       const tracking = m.mode === "chase" || m.mode === "strike";
       const awareness = m.guardian ? 8 : m.head === "antlers" ? 6 : 5;
       if (
@@ -803,11 +924,13 @@ export class Encounters {
           m.swing = SWING_SECONDS;
           m.recovery = m.powers.includes("Machines") ? 0.65 : 1.25;
           if (dodged) {
-            if (this.charge < 100) {
-              this.charge = Math.min(100, this.charge + 25);
+            this.impact = { kind: "dodge", age: 0 };
+            const gain = Math.min(25, 100 - this.charge);
+            if (gain) {
+              this.charge += gain;
               this.revision++;
             }
-            this.message = `Dodged the ${m.name}`;
+            this.message = `Dodged the ${m.name}${gain ? ` · +${gain}% charge` : ""}`;
             continue;
           }
           if (d > reach + 0.4) continue;

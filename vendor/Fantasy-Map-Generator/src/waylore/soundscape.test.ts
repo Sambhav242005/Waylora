@@ -126,6 +126,7 @@ it("sounds each combat action once and cancels pending voices across a pause or 
   const action = { x: 1, z: 2, time: 0.2, duration: 0.24, powers: scene.blessings };
   scene.cast = { ...action, kind: "slash", hit: true, toX: 2, toZ: 2 };
   frame();
+  scene.impact = { kind: "slash", age: 0 };
   frame();
   scene.cast = { ...scene.cast, kind: "bolt" };
   frame();
@@ -155,6 +156,51 @@ it("sounds each combat action once and cancels pending voices across a pause or 
   expect(context.tones).toHaveLength(8);
   sound.dispose();
   expect(sound.enabled).toBe(false);
+});
+
+it("sounds one dodge cue and one success chord, including on a dry frontier trip", async () => {
+  const { sound, scene, context } = setup();
+  await sound.toggle();
+  const update = (dodge = false, paused = false) => sound.update(scene, undefined, 1, paused, { dodge });
+  update();
+  update(true);
+  const warned = context.tones.length;
+  expect(warned).toBeGreaterThan(0);
+  for (let n = 0; n < 8; n++) update(true);
+  expect(context.tones).toHaveLength(warned);
+  scene.impact = { kind: "dodge", age: 0 };
+  update();
+  update();
+  expect(context.tones).toHaveLength(warned + 2);
+  update(false, true);
+  expect(context.suspend).toHaveBeenCalledOnce();
+  update();
+  expect(context.tones).toHaveLength(warned + 2);
+  expect(context.gains[2].gain.targets.at(-1)).toBe(0);
+});
+
+it("follows stride rather than frame count and leaves room for combat over footsteps", async () => {
+  const { sound, scene, context } = setup();
+  await sound.toggle();
+  const step = (index: number, surface: "path" | "water") =>
+    sound.update(scene, dry, 1, false, { dodge: false, step: { index, surface } });
+  step(0, "path");
+  for (let i = 0; i < 60; i++) step(1, "path");
+  expect(context.buffers).toHaveLength(2);
+  const boots = context.buffers.at(-1);
+  context.currentTime += 0.25;
+  step(2, "water");
+  expect(context.buffers).toHaveLength(3);
+  expect(context.buffers.at(-1)).not.toBe(boots);
+  for (let i = 3; i < 30; i++) {
+    context.currentTime += 0.25;
+    step(i, "water");
+  }
+  expect(context.buffers.length).toBeLessThan(14);
+  const before = context.tones.length;
+  scene.hurtTime = 0.2;
+  step(30, "path");
+  expect(context.tones.length).toBeGreaterThan(before);
 });
 
 it("sounds a different two-note harmony for every fusion while limiting simultaneous voices", async () => {

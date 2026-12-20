@@ -1,15 +1,32 @@
+import { ensureEl } from "@/utils/node-utils";
+
 // Headings on the moving strip advance clockwise in eighth-turns. The orbit
 // camera turns counterclockwise in quarter-turns, without wrapping at north.
 const winds = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const span = 87;
+
+export function bearingMark(heading: number, target: number, width: number) {
+  const turn = ((target - heading + 20) % 8) - 4;
+  const position = Math.sign(turn) * Math.round(span * Math.abs(turn));
+  // The outer 16% of the scale fades out at each end.
+  const limit = Math.floor(width * 0.34);
+  if (position < -limit) return { offset: -limit, edge: "left" };
+  if (position > limit) return { offset: limit, edge: "right" };
+  return { offset: position, edge: "" };
+}
+
 export class Compass {
-  private readonly strip = document.getElementById("bearings")!;
-  private readonly marker = document.getElementById("bearing-mark")!;
+  private readonly strip = ensureEl("bearings");
+  private readonly marker = ensureEl("bearing-mark");
+  private width = 0;
   private previous = "";
   private previousMark = "";
   private target?: number;
 
   constructor() {
+    new ResizeObserver(([entry]) => {
+      this.width = entry.contentRect.width;
+    }).observe(ensureEl("compass"));
     // Extra letters on both ends allow a full rotation with no visible jump.
     for (let i = -3; i <= 11; i++) {
       const label = document.createElement(i % 2 ? "small" : "b");
@@ -27,11 +44,17 @@ export class Compass {
     const heading = (((-bearing * 2) % 8) + 8) % 8;
     const shift = `translateX(${Math.round(-heading * span)}px)`;
     if (this.previous !== shift) this.strip.style.transform = this.previous = shift;
-    const relative = this.target === undefined ? 4 : ((this.target - heading + 20) % 8) - 4;
-    const mark = Math.abs(relative) < 2.25 ? `${Math.round(span * relative)}px` : "";
+    if (this.target === undefined || !this.width) {
+      if (!this.marker.hidden) this.marker.hidden = true;
+      this.previousMark = "";
+      return;
+    }
+    const { offset, edge } = bearingMark(heading, this.target, this.width);
+    const mark = `${edge}${offset}`;
     if (this.previousMark === mark) return;
     this.previousMark = mark;
-    this.marker.hidden = !mark;
-    this.marker.style.marginLeft = mark;
+    this.marker.hidden = false;
+    this.marker.dataset.edge = edge;
+    this.marker.style.marginLeft = `${offset}px`;
   }
 }

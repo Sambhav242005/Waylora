@@ -3,16 +3,20 @@ import {
   Color,
   DoubleSide,
   Float32BufferAttribute,
+  Frustum,
   IcosahedronGeometry,
   InstancedMesh,
   type Material,
+  Matrix4,
   MeshDepthMaterial,
   MeshLambertMaterial,
   MeshStandardMaterial,
   Object3D,
+  type PerspectiveCamera,
   RGBADepthPacking,
   type Scene,
   ShaderChunk,
+  Sphere,
   type Texture,
   Vector3
 } from "three";
@@ -24,6 +28,7 @@ import type { WorldSimulation } from "./simulation";
 import { cellAt, inside, COLUMNS as terrainWidth } from "./terrain";
 
 const up = new Vector3(0, 1, 0);
+const look = new Vector3();
 const temp = new Object3D();
 const tint = new Color();
 
@@ -235,6 +240,26 @@ function boulder() {
   return g;
 }
 
+export class FoliageView {
+  private readonly bounds = new Sphere();
+  private readonly frustum = new Frustum();
+  constructor(camera: PerspectiveCamera) {
+    camera.updateMatrixWorld();
+    this.frustum.setFromProjectionMatrix(
+      new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    );
+  }
+  visible(x: number, y: number, z: number, radius: number, reflect: boolean) {
+    const bounds = this.bounds;
+    bounds.center.set(x, y, z);
+    bounds.radius = radius;
+    if (this.frustum.intersectsSphere(bounds)) return true;
+    if (!reflect) return false;
+    bounds.center.y = -y;
+    return this.frustum.intersectsSphere(bounds);
+  }
+}
+
 export class Woodland {
   private readonly meadow: Meadow;
   private readonly close;
@@ -264,6 +289,8 @@ export class Woodland {
     this.oak = canopy(true, true);
     this.littleOak = canopy(true, false);
     this.grass = new Instances(scene, tuft(), leaves(clock, maps), 10000, false);
+    // The downsized water pass keeps reeds, rocks, trees and their shadows.
+    this.grass.mesh.layers.set(1);
     const plants = (fern: boolean) => {
       const mat = leaves(clock, maps);
       mat.map = this.groundAtlas;
@@ -300,15 +327,31 @@ export class Woodland {
     landscape: Landscape,
     world: WorldSimulation,
     detail: Detail,
-    distance: number
+    distance: number,
+    camera: PerspectiveCamera
   ) {
     const { originX, originZ } = landscape;
     const ix = Math.floor(x),
       iz = Math.floor(z);
     const cameraReach = Math.ceil(distance);
-    const key = [ix, iz, cameraReach, Math.round(bearing * 4), world.state.hour, originX, originZ, detail].join("/");
+    const pitch = Math.round(Math.asin(camera.getWorldDirection(look).y) * 10);
+    const key = [
+      ix,
+      iz,
+      cameraReach,
+      Math.round(bearing * 4),
+      pitch,
+      Math.round(camera.position.y),
+      camera.aspect,
+      camera.fov,
+      world.state.hour,
+      originX,
+      originZ,
+      detail
+    ].join("/");
     if (this.last === key) return;
     this.last = key;
+    const view = new FoliageView(camera);
     const radius = detail === "high" ? 13 : detail === "balanced" ? 10 : 7;
     const terrain = this.field.terrain,
       seed = terrain.seed;
@@ -331,6 +374,11 @@ export class Woodland {
         if (native && (terrain.buildings[tile] || terrain.beaches[tile] || world.floodDepth(tile) > 0.025)) continue;
         const px = a + 0.5 - originX,
           pz = b + 0.5 - originZ;
+        // Bound translation and rotation between cache updates. Near trees
+        // always survive culling because they cast shadows into the view.
+        const margin = 2.8 + 0.32 * Math.sqrt(dist);
+        const distant = dist > 21 * 21;
+        if (distant && !view.visible(px, cell.height + 2, pz, margin + 4, detail !== "fast")) continue;
         const n = scatter(a, b, seed + 22);
         const behindPlayer = ahead >= 0 && ahead < cameraReach + 2 && Math.abs(i * sz - j * sx) < 1.25;
         if (cell.tree && cell.tree !== 4 && !behindPlayer) {
@@ -349,7 +397,8 @@ export class Woodland {
           const color = cell.tree === 3 ? "#a9803e" : cell.tree === 2 ? "#305344" : n > 0.69 ? "#728044" : "#48653c";
           const near = dist < radius * radius;
           const batch = cell.tree === 2 ? (near ? this.close : this.far) : near ? this.oak : this.littleOak;
-          batch.add(px, cell.height, pz, width, height, color, n * 6);
+          if (near || distant || view.visible(px, cell.height + 2, pz, margin + 4, detail !== "fast"))
+            batch.add(px, cell.height, pz, width, height, color, n * 6);
         }
         const alpine = cell.height > 10;
         if (!behindPlayer && dist > 1 && (n < (alpine ? 0.053 : 0.022) || cell.tree === 4)) {
@@ -369,7 +418,7 @@ export class Woodland {
           );
         }
         if (
-          dist > 21 * 21 ||
+          distant ||
           cell.biome === 1 ||
           cell.biome === 11 ||
           cell.height > 16 ||
@@ -414,7 +463,8 @@ export class Woodland {
               );
             }
           }
-          if (h < 0.045 || (alpine && r > 0.67) || h > 15.1) continue;
+          if (h < 0.045 || (alpine && r > 0.67) || h > 15.1 || !view.visible(localX, h, localZ, margin + 0.45, false))
+            continue;
 
           this.grass.add(
             a + u - originX,

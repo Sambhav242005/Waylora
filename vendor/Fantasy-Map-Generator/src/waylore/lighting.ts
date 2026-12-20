@@ -5,6 +5,7 @@ import {
   HalfFloatType,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
   NearestFilter,
   OrthographicCamera,
   type PerspectiveCamera,
@@ -20,6 +21,13 @@ import {
   WebGLRenderTarget
 } from "three";
 import type { Detail } from "./patterns";
+
+// Submit the scene's shaders together so the driver can work on them in
+// parallel. The output target must already be bound for the right colour space.
+export function drawScene(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera) {
+  if (renderer.info.render.frame === 0) renderer.compile(scene, camera);
+  renderer.render(scene, camera);
+}
 
 const fullscreen = `
   varying vec2 pos;
@@ -222,6 +230,10 @@ export class Lighting {
     clipRange: { value: new Vector2() }
   };
   private readonly plane = new PlaneGeometry(2, 2);
+  private readonly copy = new Mesh(
+    this.plane,
+    new MeshBasicMaterial({ map: this.target.texture, depthTest: false, depthWrite: false })
+  );
   private readonly first = new Mesh(
     this.plane,
     new ShaderMaterial({
@@ -277,21 +289,21 @@ export class Lighting {
 
   draw(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, detail: Detail, time: number, haze: number) {
     const { width, height } = renderer.domElement;
+    // Switching the scene between linear and screen output recompiles every
+    // material. Keep it linear and let a single screen pass do tone mapping.
+    this.target.setSize(width, height);
+    renderer.setRenderTarget(this.target);
+    drawScene(renderer, scene, camera);
     if (detail === "fast" || width < 240 || height < 180) {
-      if (this.target.width > 1) {
-        this.target.setSize(1, 1);
-        this.scattered.setSize(1, 1);
-      }
-      renderer.render(scene, camera);
+      this.scattered.setSize(1, 1);
+      renderer.setRenderTarget(null);
+      renderer.render(this.copy, this.screen);
       return;
     }
-    this.target.setSize(width, height);
     const divisor = detail === "high" ? 2 : 3;
     const w = Math.ceil(width / divisor),
       h = Math.ceil(height / divisor);
     this.scattered.setSize(w, h);
-    renderer.setRenderTarget(this.target);
-    renderer.render(scene, camera);
     const { sun, lamps } = this;
     const u = this.first.material.uniforms;
     u.pixels.value.set(1 / width, 1 / height);
@@ -322,6 +334,7 @@ export class Lighting {
     this.target.dispose();
     this.scattered.dispose();
     this.plane.dispose();
+    this.copy.material.dispose();
     this.first.material.dispose();
     this.finish.material.dispose();
   }

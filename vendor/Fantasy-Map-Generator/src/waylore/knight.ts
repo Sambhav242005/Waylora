@@ -16,7 +16,7 @@ import {
   Vector3
 } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { TravellerAction } from "./figures";
+import { sweepAngle, type TravellerAction, travellerMotion } from "./figures";
 import { METRE } from "./scale";
 
 const steel = "#697079",
@@ -250,6 +250,7 @@ export class Knight {
       calf.oval(steel, 0, -0.411, 0.122, 0.089, 0.049, 0.093);
       this.calves.push(calf.bake(this.finishes));
       const arm = new Piece(this.torso, s * 0.269, 0.437);
+      arm.group.name = s === 1 ? "sword-arm" : "shield-arm";
       arm.oval(mail, s * 0.026, -0.164, 0, 0.076, 0.213, 0.091);
       arm.oval(steel, s * 0.065, -0.425, 0.037, 0.072, 0.154, 0.071, -0.24);
       arm.oval(leather, s * 0.068, -0.584, 0.086, 0.065, 0.093, 0.065);
@@ -304,25 +305,48 @@ export class Knight {
     hit: number,
     swim: boolean
   ) {
-    const slash = action ? Math.sin(Math.PI * progress) : 0;
-    const bob = walk * 0.032 * Math.abs(Math.cos(phase));
-    this.root.position.set(x, y + METRE * (bob * 1.7 - (swim ? 1.19 : 0)), z);
+    const { swipe, cast, summon, dash, gather, release, lift, slam } = travellerMotion(action, progress);
+    const arc =
+      action === "swipe" ? (sweepAngle(progress) - 0.28) * Math.min(1, progress / 0.16, (1 - progress) / 0.26) : 0;
+    // Bend at the knees to lower the hips without pulling the planted feet underground.
+    const bend = 0.5 * slam + 0.32 * dash + 0.17 * gather;
+    const stride = walk * (1 - slam);
+    const bob = stride * 0.032 * Math.abs(Math.cos(phase)) - 0.86 * (1 - Math.cos(bend));
+    this.root.position.set(x, y + METRE * (bob - (swim ? 1.19 : 0)), z);
     this.root.rotation.y = angle;
     this.torso.rotation.set(
-      action === "dash" ? -0.85 * slash : -0.07 * walk,
-      -0.19 * walk * Math.sin(phase) + slash * 0.58,
-      0
+      0.07 * stride +
+        0.57 * dash +
+        0.62 * slam -
+        0.14 * lift +
+        0.18 * swipe +
+        0.2 * gather -
+        0.15 * release -
+        0.18 * hit,
+      -0.19 * stride * Math.sin(phase) + 0.45 * arc + 0.2 * cast,
+      0.14 * hit - 0.09 * dash
     );
     this.torso.position.y = 0.91 + 0.005 * Math.sin(time * 2.6);
     this.finishes.metal.emissive.setRGB(hit * 0.57, hit * 0.065, 0);
     for (let i = 0; i < 2; i++) {
       const cycle = phase + i * Math.PI;
-      this.legs[i].rotation.x = -0.52 * walk * Math.sin(cycle);
-      this.calves[i].rotation.x = walk * 0.81 * Math.max(0, Math.cos(cycle));
+      this.legs[i].rotation.x = -0.52 * stride * Math.sin(cycle) - bend;
+      this.calves[i].rotation.x = stride * 0.81 * Math.max(0, Math.cos(cycle)) + 2 * bend;
+      const reach = i
+        ? -0.45 * swipe - 0.78 * cast - 1.38 * lift + 0.45 * slam
+        : -0.54 * swipe - 0.48 * cast - 1.78 * lift;
+      const side = i ? 1 : -1;
       this.arms[i].rotation.set(
-        0.36 * walk * Math.sin(cycle) - (i ? 1.8 : 0.49) * slash - (swim ? 0.92 : 0),
-        0,
-        (i ? 1 : -1) * (0.09 + 0.16 * slash)
+        0.36 * stride * Math.sin(cycle) +
+          reach -
+          1.25 * summon -
+          0.98 * gather -
+          1.44 * release -
+          0.42 * dash -
+          (swim ? 0.92 : 0),
+        (i ? 0.55 * arc - 0.4 * cast : -0.13 * swipe) + side * (0.36 * release - 0.22 * gather),
+        side * (0.09 + 0.42 * summon + 0.52 * release - 0.29 * gather + 0.11 * dash),
+        "YXZ"
       );
     }
     const p = this.cape.getAttribute("position");

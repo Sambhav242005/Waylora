@@ -54,10 +54,18 @@
           </div>
           <label for="graphics">3D graphics</label>
           <select id="graphics">
+            <option value="auto">Adaptive · aim for 30 fps</option>
             <option value="high">High · full lighting and reflections</option>
             <option value="balanced">Balanced · lighter effects</option>
             <option value="fast">Fast · lower resolution</option>
           </select>
+          <label for="motion-mode">Motion</label>
+          <select id="motion-mode" aria-describedby="motion-hint">
+            <option value="system">Use device preference</option>
+            <option value="full">Full motion</option>
+            <option value="reduced">Reduced motion</option>
+          </select>
+          <small id="motion-hint">Reduced motion keeps the camera steady and skips impact pauses.</small>
           <label for="map-size">Campaign size · separate saves</label>
           <select id="map-size" disabled></select>
           <div class="atlas-links">
@@ -225,24 +233,24 @@
         <section class="battle on-foot" aria-label="Combat">
           <div id="enemy" hidden></div>
           <div id="combat-result" role="status" hidden></div>
-          <div class="battle-actions">
+          <div class="battle-actions" id="battle-actions">
             <button id="powers" type="button" title="Change powers and inspect nearby monsters (P)">
               <svg class="action-art" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M14 7c-3-3-7-3-12-2v17c4-1 8-1 12 2 4-3 8-3 12-2V5c-5-1-9-1-12 2Zm0 0v17M6 10l2 3 2-3-2-2Zm11 0 5-1m-5 6 5-1m-5 5 5-1"/></svg>
-              <small>Powers · P</small><strong id="loadout">Magic + Aura</strong>
+              <small>Powers<span class="shortcut"> · P</span></small><strong id="loadout">Magic + Aura</strong>
             </button>
-            <button id="cast" type="button" title="Sweep up close or cast at distant enemies (Space)">
+            <button id="cast" type="button" aria-keyshortcuts="Space" title="Sweep up close or cast at distant enemies (Space)">
               <svg class="action-art" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M8 16 21 3l4-1-1 5-13 13M4 14l10 10M9 19l-5 5m-2-2 4 4M3 11c6-5 15-6 19-2 4 5 2 10-3 15"/></svg>
               <small>Space</small><strong id="attack-name">Sweep</strong>
             </button>
-            <button id="slam" type="button" title="Strike the ground to stun nearby enemies (F)">
+            <button id="slam" type="button" aria-keyshortcuts="F" title="Strike the ground to stun nearby enemies (F)">
               <svg class="action-art" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="m7 8 6-6 10 10-6 6ZM9 10 4 15l4 4 5-5M17 22l-2 3H3m17-6 4-1M20 22l4 3M9 6l10 10"/></svg>
               <small id="slam-key">F</small><strong>Slam</strong>
             </button>
-            <button id="dodge" type="button" title="Dodge in your movement direction (Shift)">
+            <button id="dodge" type="button" aria-keyshortcuts="Shift" title="Dodge in your movement direction (Shift)">
               <svg class="action-art" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M3 8h8l5 6-5 6H3m11-16 12 10-12 10 6-10ZM2 14h8"/></svg>
               <small id="dodge-key">Shift</small><strong>Dodge</strong>
             </button>
-            <button id="fusion" type="button" title="Use your fusion art (X)">
+            <button id="fusion" type="button" aria-keyshortcuts="X" title="Use your fusion art (X)">
               <canvas width="68" height="68" id="fusion-glyph" aria-hidden="true"></canvas>
               <span><small id="fusion-key">X · Fusion</small> <strong id="fusion-name">Eclipse</strong></span>
             </button>
@@ -261,9 +269,9 @@
           <div>
             <button id="drainage" type="button" aria-pressed="false" hidden>Drainage</button>
             <button id="enter-site" type="button" hidden>Enter · E</button>
-            <button id="claim-shrine" type="button" hidden>Claim blessing · E</button>
+            <button id="claim-shrine" type="button" hidden>Claim blessing<span class="shortcut"> · E</span></button>
             <button id="follow" type="button" aria-pressed="false" hidden>Walk route</button>
-            <button id="interact-map" type="button" hidden>Enter shop · E</button>
+            <button id="interact-map" type="button" hidden>Enter shop<span class="shortcut"> · E</span></button>
             <button class="on-foot" id="frontier" type="button" title="Travel to the endless frontier · T">Frontier · T</button>
             <button id="scenic" class="perspective" type="button" aria-label="Hide interface (V)" title="Hide interface · V"><svg class="frame-icon" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M3 10V4h6m10 0h6v6m0 8v6h-6M9 24H3v-6M6 14q8-10 16 0-8 10-16 0Zm10 0a2 2 0 1 0-4 0 2 2 0 0 0 4 0"/></svg></button>
             <button id="rotate-left" class="perspective" type="button" aria-label="Turn camera left (Q)"><svg class="turn-art" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M4 6v7h7m-7 0a10 10 0 1 1 4 10"/></svg> Q</button>
@@ -287,7 +295,7 @@
       </div>
       <p id="shrine-hint"></p>
       <div id="shrine-list"></div>
-      <p>Walk trail stops when a creature gives chase. Dodge with Shift as the red arrow turns gold. Each blessing stays active in this world, even when you change powers.</p>
+      <p>Walk trail stops when a creature gives chase. Dodge as the arrow doubles and turns gold. Blessings stay active when you change powers.</p>
     </dialog>
     <dialog id="field-guide" aria-labelledby="field-title">
       <div class="shop-heading">
@@ -308,10 +316,11 @@
         <button type="button" aria-controls="creatures" aria-pressed="false">Creatures</button>
       </div>
       <section id="disciplines">
-        <p>Choose one or two powers. A third replaces the oldest. Pair two to unlock a fusion art, then use it with <kbd>X</kbd> at full charge.</p>
+        <p>Choose one or two powers. A third replaces the oldest. Pair two to unlock a fusion art and use it at full charge.</p>
         <div id="power-list"></div>
         <p id="power-summary"></p>
-        <p><kbd>Space</kbd> Sweep or cast &nbsp; <kbd>F</kbd> Slam &nbsp; <kbd>Shift</kbd> Dodge &nbsp; <kbd>X</kbd> Fusion</p>
+        <p class="shortcut"><kbd>Space</kbd> Sweep or cast &nbsp; <kbd>F</kbd> Slam &nbsp; <kbd>Shift</kbd> Dodge &nbsp; <kbd>X</kbd> Fusion</p>
+        <p>When the arrow doubles and turns gold, dodge to avoid the strike. If Dodge is recovering, move out of reach.</p>
       </section>
       <section id="combinations" hidden>
         <p>Choose an art to equip both powers. Charge is shared. Land an attack for 20%, hit with Slam for 30% or dodge a strike for 25%.</p>

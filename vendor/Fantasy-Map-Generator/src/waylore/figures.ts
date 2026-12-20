@@ -1,4 +1,4 @@
-import { type Monster, POWER_INFO, SWING_SECONDS, windupSeconds } from "./encounters";
+import { CONTACT, type Monster, POWER_INFO, SWING_SECONDS, windupSeconds } from "./encounters";
 
 export type Block = (
   x: number,
@@ -78,9 +78,11 @@ function lean(box: Block, pivot: number, offset: number, pitch: number, roll: nu
   };
 }
 
-export function traveller(draw: Block, step: number, cloak: string, accent: string, pose: TravellerPose = {}) {
-  const { time = 0, progress = 0, action, variant, hit = 0, color = "#ffde98" } = pose;
-  const breath = Math.sin(time * 3.6);
+// The blade and both trails cross the aiming direction on the contact frame.
+export const sweepPhase = (t: number) => clamp(0.5 + (t - CONTACT.slash) / 0.72);
+export const sweepAngle = (t: number) => ((sweepPhase(t) - 0.5) * 5 * Math.PI) / 6;
+
+export function travellerMotion(action: TravellerAction | undefined, progress: number) {
   const wave = pulse(progress);
   const swipe = action === "swipe" ? wave : 0;
   const cast = action === "cast" ? wave : 0;
@@ -91,6 +93,13 @@ export function traveller(draw: Block, step: number, cloak: string, accent: stri
   const release = action === "fusion" ? pulse((progress - 0.28) / 0.72) : 0;
   const lift = action === "slam" ? pulse(progress / 0.21) : 0;
   const slam = action === "slam" ? clamp((progress - 0.13) / 0.12) * (1 - clamp((progress - 0.33) / 0.48)) : 0;
+  return { wave, swipe, cast, summon, dash, fusion, gather, release, lift, slam };
+}
+
+export function traveller(draw: Block, step: number, cloak: string, accent: string, pose: TravellerPose = {}) {
+  const { time = 0, progress = 0, action, variant, hit = 0, color = "#ffde98" } = pose;
+  const breath = Math.sin(time * 3.6);
+  const { wave, swipe, cast, summon, dash, fusion, gather, release, lift, slam } = travellerMotion(action, progress);
   const walk = Number(pose.moving ?? step !== 0) * (1 - slam);
   const swing = Math.sin(step) * walk;
   const offset = breath * 0.014 + Math.abs(swing) * 0.034 - 0.124 * slam + 0.055 * lift;
@@ -109,7 +118,7 @@ export function traveller(draw: Block, step: number, cloak: string, accent: stri
     draw(x, 0.054 + raise, footZ + 0.027, 0.157, 0.105, 0.202, "#513633", -0.12 * s * swing);
     const side = s > 0 ? 1 : 0;
     const sweep = swipe * side;
-    const arc = (clamp((progress - 0.06) / 0.72) - 0.5) * 2.62;
+    const arc = sweepAngle(progress);
     const handX =
       s * (0.235 + 0.17 * summon + 0.06 * lift - 0.147 * gather + 0.23 * release) +
       sweep * (Math.sin(arc) * 0.345 - 0.095);

@@ -17,13 +17,12 @@ import {
   TextureLoader,
   Vector3
 } from "three";
+import { art } from "./art";
 import { CHUNK, chunkKey, type Frontier, scatter } from "./frontier";
 import { type Detail, turbulence } from "./patterns";
 import type { WorldSimulation } from "./simulation";
 import { COLUMNS, cellAt, inside, ROWS } from "./terrain";
 import { Water } from "./water";
-
-export const art = `${import.meta.env.BASE_URL}waylore-art/`;
 
 export class Materials {
   readonly noise;
@@ -249,10 +248,60 @@ export function refinePatch(base: BufferGeometry, span: number, steps: number) {
   return result;
 }
 
+// Relief ends at 9 tiles. The focus snaps in 4-tile increments, so keep
+// two extra tiles and stitch each exposed edge to the original diagonal.
+const RELIEF_RADIUS = 11;
+export function focusRelief(patch: BufferGeometry, span: number, steps: number, x: number, z: number) {
+  const index = patch.index!;
+  const data = index.array;
+  const row = span * steps + 1;
+  let count = 0;
+  const triangle = (a: number, b: number, c: number) => {
+    data[count++] = a;
+    data[count++] = b;
+    data[count++] = c;
+  };
+  const fan = (start: number, delta: number, opposite: number) => {
+    for (let n = 0; n < steps; n++) triangle(start + n * delta, start + (n + 1) * delta, opposite);
+  };
+  for (let j = 0; j < span; j++) {
+    const dz = j + 1 - z;
+    const fineZ = Math.abs(dz) <= RELIEF_RADIUS;
+    for (let i = 0; i < span; i++) {
+      const dx = i + 1 - x;
+      const fineX = Math.abs(dx) <= RELIEF_RADIUS;
+      const nw = (j * row + i) * steps;
+      if (fineX && fineZ) {
+        for (let v = 0; v < steps; v++) {
+          for (let u = 0; u < steps; u++) {
+            const p = nw + v * row + u;
+            triangle(p, p + row, p + 1);
+            triangle(p + 1, p + row, p + row + 1);
+          }
+        }
+        continue;
+      }
+      const ne = nw + steps,
+        sw = nw + row * steps,
+        se = sw + steps;
+      if (fineZ && dx === RELIEF_RADIUS + 1) fan(nw, row, ne);
+      else if (fineX && dz === RELIEF_RADIUS + 1) fan(ne, -1, sw);
+      else triangle(nw, sw, ne);
+      if (fineZ && dx === -RELIEF_RADIUS - 1) fan(se, -row, sw);
+      else if (fineX && dz === -RELIEF_RADIUS - 1) fan(sw, 1, ne);
+      else triangle(ne, sw, se);
+    }
+  }
+  patch.setDrawRange(0, count);
+  index.clearUpdateRanges();
+  index.addUpdateRange(0, count);
+  index.needsUpdate = true;
+}
+
 function resolution(a: number, b: number, x: number, z: number, detail: Detail) {
   const distance =
     Math.max(Math.abs(a * PATCH + PATCH / 2 + 0.5 - x), Math.abs(b * PATCH + PATCH / 2 + 0.5 - z)) - PATCH / 2;
-  if (distance > 12 || detail === "fast") return 1;
+  if (distance > RELIEF_RADIUS + 1 || detail === "fast") return 1;
   return detail === "high" ? 8 : 4;
 }
 
@@ -478,6 +527,7 @@ export class Landscape {
             patch.steps = steps;
           }
         }
+        if (steps > 1) focusRelief(patch.mesh.geometry, PATCH, steps, centerX - a * PATCH, centerZ - b * PATCH);
         patch.mesh.position.set(a * PATCH - this.originX, 0, b * PATCH - this.originZ);
       }
     this.hour = world.state.hour;

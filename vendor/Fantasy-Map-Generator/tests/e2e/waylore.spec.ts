@@ -31,6 +31,8 @@ async function checkLayout(page: Page) {
         result.push((el.id || el.className) + " off screen");
     }
     if (rect("#zoom-in").top !== rect("#zoom-out").top) result.push("zoom controls split across rows");
+    const mark = rect("#bearing-mark"), compass = rect("#compass");
+    if (mark.width && (mark.left < compass.left || mark.right > compass.right)) result.push("compass marker clipped");
     if (document.documentElement.scrollWidth > innerWidth + 1) result.push("document overflows");
     return result;
   });
@@ -71,6 +73,7 @@ test("Waylore streams a keep across a signed chunk edge, resumes and returns to 
   };
   await page.goto("/Fantasy-Map-Generator/waylore/");
   await expect(coords).toHaveText(/^\d+, \d+$/, { timeout: 90000 });
+  await expect(page.locator("#loading")).toBeHidden();
   await expect(page.locator("#frontier")).toBeVisible();
   const start = await coords.innerText();
   const perspective = (await stage.getAttribute("data-camera")) === "3d";
@@ -172,6 +175,91 @@ test("Waylore streams a keep across a signed chunk edge, resumes and returns to 
   expect(errors).toEqual([]);
 });
 
+test("Waylore buffers one late dodge, cancels it in the guide and honors reduced motion", async ({ page }, info) => {
+  test.setTimeout(120000);
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const start = new Date("2026-01-01T10:00:00Z");
+  await page.clock.install({ time: start });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const scenery: string[] = [];
+  page.on("request", request => {
+    if (/\.(hdr|gltf)$/.test(request.url())) scenery.push(request.url());
+  });
+  await page.goto("/Fantasy-Map-Generator/waylore/?flat=1", { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".intro-title")).toHaveCSS("opacity", "1");
+  await expect(page.locator("#position")).toHaveText(/^\d+, \d+$/, { timeout: 90000 });
+  await expect(page.locator("#loading")).toBeHidden();
+  await expect(page.locator("body")).toHaveAttribute("data-reduced", "");
+  await page.locator("#journal-toggle").click();
+  await page.locator("#world-speed").selectOption("0");
+  await page.locator("#motion-mode").selectOption("full");
+  await expect(page.locator("body")).not.toHaveAttribute("data-reduced", "");
+  await page.locator("#motion-mode").selectOption("reduced");
+  await page.locator("#journal-toggle").click();
+  await page.locator("#world").focus();
+  await page.clock.pauseAt(new Date(start.getTime() + 110000));
+  const actions = page.locator("#battle-actions");
+  await page.keyboard.press("f");
+  await page.clock.runFor(240);
+  await page.keyboard.press("Shift");
+  await expect(actions).not.toHaveAttribute("data-queued", "dodge");
+  await page.clock.runFor(368);
+  await page.keyboard.press("Shift");
+  await expect(actions).toHaveAttribute("data-queued", "dodge");
+  await page.screenshot({ path: info.outputPath("queued-dodge.png") });
+  await page.clock.runFor(176);
+  await expect(actions).not.toHaveAttribute("data-queued", "dodge");
+  await expect(page.locator("#dodge-key")).toHaveText(/1\.\ds/);
+  await page.clock.runFor(4200);
+  await page.keyboard.press("f");
+  await page.clock.runFor(608);
+  await page.keyboard.press("Shift");
+  await expect(actions).toHaveAttribute("data-queued", "dodge");
+  await page.keyboard.press("p");
+  await page.clock.runFor(48);
+  await expect(page.locator("#field-guide")).toBeVisible();
+  await expect(actions).not.toHaveAttribute("data-queued", "dodge");
+  await page.keyboard.press("p");
+  await page.clock.runFor(224);
+  await expect(page.locator("#dodge-key")).toHaveText("Shift");
+  // Spend charge and draw the creature in. Follow only the displayed prompt.
+  await page.keyboard.press("t");
+  await page.clock.runFor(80);
+  const enemy = page.locator("#enemy");
+  await expect(enemy).toContainText("Hollow Maul");
+  await page.keyboard.press("x");
+  await page.clock.runFor(80);
+  await expect(page.locator("#fusion-key")).toContainText("0%");
+  const advanceTo = async (defense: string) => {
+    for (let n = 0; n < 90 && (await enemy.getAttribute("data-defense")) !== defense; n++) {
+      await page.clock.runFor(64);
+    }
+    await expect(enemy).toHaveAttribute("data-defense", defense);
+  };
+  await advanceTo("windup");
+  await advanceTo("dodge");
+  await expect(enemy).toContainText("Dodge now!");
+  await page.screenshot({ path: info.outputPath("dodge-window.png") });
+  await page.keyboard.press("Shift");
+  await page.clock.runFor(48);
+  await expect(enemy).toHaveAttribute("data-defense", "covered");
+  await page.clock.runFor(400);
+  await expect(page.locator("#combat-result")).toContainText("Dodged");
+  await expect(page.locator("#combat-result")).toContainText("+25% charge");
+  await expect(page.locator("#health")).toHaveText("100 HP");
+  await expect(page.locator("#fusion-key")).toContainText("25%");
+  await page.keyboard.press("t");
+  await page.clock.runFor(48);
+  await expect(page.locator("#combat-result")).toBeHidden();
+  await page.clock.resume();
+  await page.reload();
+  await expect(page.locator("#position")).toHaveText(/^\d+, \d+$/, { timeout: 90000 });
+  await expect(page.locator("#motion-mode")).toHaveValue("reduced");
+  expect(scenery).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test.describe("Waylore touch controls", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
   test("portrait and landscape keep actions in reach", async ({ page }, info) => {
@@ -187,6 +275,21 @@ test.describe("Waylore touch controls", () => {
     await settle(page);
     await checkLayout(page);
     await page.screenshot({ path: info.outputPath("mobile-home.png") });
+    if ((await page.locator("#stage").getAttribute("data-camera")) === "3d") {
+      await page.locator("#shrines").tap();
+      await page.locator("#shrine-list button").first().tap();
+      const mark = page.locator("#bearing-mark");
+      await expect(mark).toBeVisible();
+      if (!(await mark.getAttribute("data-edge"))) await page.locator("#rotate-right").tap();
+      await expect(mark).toHaveAttribute("data-edge", /^(left|right)$/);
+      await settle(page);
+      await checkLayout(page);
+      await page.screenshot({ path: info.outputPath("mobile-compass.png") });
+      await page.locator("#shrines").tap();
+      await page.locator("#shrine-list button[aria-pressed=true]").tap();
+    }
+    await page.locator("#dodge").tap();
+    await expect(page.locator("#dodge-key")).toHaveText(/\d\.\ds/);
     await page.locator("#journal-toggle").tap();
     await expect(page.locator("#keep-landing")).toBeInViewport();
     await expect(page.locator("#graphics")).toHaveValue("balanced");
@@ -212,9 +315,29 @@ test.describe("Waylore touch controls", () => {
     await page.locator("[aria-controls=creatures]").tap();
     await expect(page.locator(".plates strong")).toHaveCount(6);
     await page.screenshot({ path: info.outputPath("mobile-guide.png") });
+    if ((await page.locator("#stage").getAttribute("data-camera")) === "3d") {
+      // The bestiary can animate its own creature without re-rendering the world behind it.
+      const draws = await page.locator("canvas.vista").evaluate(async canvas => {
+        const gl = (canvas as HTMLCanvasElement).getContext("webgl2")!;
+        const draw = gl.drawElements;
+        let count = 0;
+        gl.drawElements = (...args) => {
+          count++;
+          return draw.apply(gl, args);
+        };
+        try {
+          for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+          return count;
+        } finally {
+          gl.drawElements = draw;
+        }
+      });
+      expect(draws).toBe(0);
+    }
     await page.locator("#guide-close").tap();
     await page.locator("#frontier").tap();
     await expect(page.locator("#stage")).not.toHaveAttribute("data-roaming", "");
+    await expect(page.locator("#position")).toHaveText(/^\d+, \d+$/);
     expect(errors).toEqual([]);
   });
 });
@@ -383,7 +506,24 @@ test("Waylore renders the same shore, grove and gate through changing light", as
   const graphics = page.locator("#graphics");
   const resolution = () => page.locator("canvas.vista").evaluate(el => (el as HTMLCanvasElement).width);
   await land("shore");
+  // Closing the journal widens the stage before the next WebGL frame resizes its drawing buffer.
+  await settle(page);
   const fullWidth = await resolution();
+  expect(fullWidth).toBe(page.viewportSize()!.width);
+  // Count shader links instead of asserting a frame time that depends on the GPU.
+  const finishCounting = await page.locator("canvas.vista").evaluateHandle(canvas => {
+    const gl = (canvas as HTMLCanvasElement).getContext("webgl2")!;
+    const link = gl.linkProgram;
+    let count = 0;
+    gl.linkProgram = program => {
+      count++;
+      link.call(gl, program);
+    };
+    return () => {
+      gl.linkProgram = link;
+      return count;
+    };
+  });
   for (const option of ["fast", "balanced", "high"]) {
     await journal.click();
     await graphics.selectOption(option);
@@ -394,6 +534,19 @@ test("Waylore renders the same shore, grove and gate through changing light", as
     if (option === "high") expect(await resolution()).toBe(fullWidth);
     await capture("shore-" + option);
   }
+  const programs = await finishCounting.evaluate(stop => stop());
+  await finishCounting.dispose();
+  // Allow the screen passes, but rebuilding all scene materials used to link 29.
+  expect(programs).toBeLessThan(6);
+  await journal.click();
+  await graphics.selectOption("auto");
+  await journal.click();
+  await expect(page.locator("canvas.vista")).toHaveAttribute("data-quality", /^(balanced|fast)$/);
+  await expect(graphics).toHaveValue("auto");
+  await journal.click();
+  await graphics.selectOption("high");
+  await journal.click();
+  await expect(page.locator("canvas.vista")).toHaveAttribute("data-quality", "high");
   // Look back towards the light through the trees and stream more blocks.
   await land("grove");
   await page.mouse.move(820, 422);

@@ -46,7 +46,7 @@ export class ShrineGuide {
     el("blessing-count").textContent = `${count} of ${scene.shrines.length} blessings claimed`;
     el("shrine-hint").textContent = complete
       ? "Every shrine in this land bears your mark."
-      : `Track a shrine, defeat its Warden, then press E beside the altar.${courier ? " Tracking pauses courier guidance." : ""}`;
+      : `Track a shrine, defeat its Warden, then claim the blessing beside the altar.${courier ? " Tracking pauses courier guidance." : ""}`;
     const shrines = [...scene.shrines].sort((a, b) => distanceTo(a, player) - distanceTo(b, player));
     for (const shrine of shrines) {
       const state = shrineState(scene, shrine);

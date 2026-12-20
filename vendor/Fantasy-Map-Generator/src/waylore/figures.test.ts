@@ -1,6 +1,9 @@
+import { Scene, Vector3 } from "three";
 import { expect, it } from "vitest";
-import { type Monster, SWING_SECONDS } from "./encounters";
+import { CONTACT, type Monster, SWING_SECONDS } from "./encounters";
 import { type Block, creature, type TravellerAction, traveller } from "./figures";
+import { Knight } from "./knight";
+import { METRE } from "./scale";
 
 type Parts = Parameters<Block>[];
 function actor(pose: Parameters<typeof traveller>[4] = {}, step = 0) {
@@ -49,6 +52,32 @@ it("keeps the traveller grounded at rest and alternates foot contact as the stri
   expect(second[0][1]).toBeGreaterThan(second[1][1]);
   expect(first[0][1]).toBeCloseTo(second[1][1]);
   expect(actor({ moving: false }, Math.PI / 3)).toEqual(resting);
+});
+
+it("aligns the 3D blade with the sweep and ground wave, then returns to the resting pose", () => {
+  const scene = new Scene();
+  const knight = new Knight(scene);
+  const tip = (action?: TravellerAction, progress = 0) => {
+    knight.pose(0, 0, 0, 0, 0, 0, 0, action, progress, 0, false);
+    const arm = scene.getObjectByName("sword-arm")!;
+    return arm.localToWorld(new Vector3(0.07, -0.18, 1.105)).divideScalar(METRE);
+  };
+  const rest = tip();
+  expect(tip("swipe", 0.2).x).toBeLessThan(-0.3);
+  const contact = tip("swipe", CONTACT.slash);
+  expect(Math.abs(contact.x)).toBeLessThan(0.14);
+  expect(contact.z).toBeGreaterThan(1);
+  expect(tip("swipe", 0.7).x).toBeGreaterThan(0.6);
+  expect(tip("slam", 0.1).y).toBeGreaterThan(2);
+  expect(tip("slam", 0.25).y).toBeLessThan(0.22);
+  const attacks = ["swipe", "slam", "cast", "summon", "fusion", "dash"] as const;
+  expect(new Set(attacks.map(action => tip(action, 0.5).y.toFixed(2))).size).toBe(attacks.length);
+  for (const action of attacks) {
+    for (let frame = 0; frame <= 24; frame++) expect(tip(action, frame / 24).y).toBeGreaterThan(0);
+    expect(tip(action, 1).distanceTo(rest)).toBeCloseTo(0);
+  }
+  knight.dispose();
+  expect(scene.children).toHaveLength(0);
 });
 
 it("brings both hands down as the ground wave starts and resets on recovery", () => {

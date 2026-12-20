@@ -1,9 +1,10 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import { expect, it } from "vitest";
-import { attackEffects, strikeCue } from "./effects";
-import { type Encounters, MELEE_RANGE, type Wave, waveRadius } from "./encounters";
+import { bearingMark } from "./compass";
+import { attackEffects, strikeCue, strikeRing, warnings } from "./effects";
+import { CONTACT, type Encounters, MELEE_RANGE, type Wave, waveRadius } from "./encounters";
 import type { Block } from "./figures";
-import { cameraRig, clearSlope, FOOT_DISTANCE, FOOT_PIXELS, face, stride, worldMotion } from "./scale";
+import { CameraLead, cameraRig, clearSlope, FOOT_DISTANCE, FOOT_PIXELS, face, stride, worldMotion } from "./scale";
 import { COLUMNS, ROWS } from "./terrain";
 
 function tileWidth(distance: number) {
@@ -33,6 +34,40 @@ it("keeps walking distance independent of frame rate and takes the short turn ac
   expect(face(3.12, -3.12, 1 / 30)).toBeGreaterThan(3.12);
 });
 
+it("leads actual travel in screen space, recenters and leaves reduced motion still", () => {
+  const lead = new CameraLead();
+  for (let i = 0; i < 30; i++) lead.update(1 / 60, 0, 1 / 60, 0, false);
+  expect(lead.x).toBeGreaterThan(0.02);
+  expect(lead.x).toBeLessThan(0.05);
+  expect(lead.y).toBe(0);
+  for (let i = 0; i < 30; i++) lead.update(1 / 60, Math.PI / 2, -1 / 60, 0, false);
+  expect(lead.x).toBeCloseTo(0, 3);
+  expect(lead.y).toBeLessThan(-0.01);
+  for (let i = 0; i < 90; i++) lead.update(1 / 60, 0, 0, 0, false);
+  expect(lead.y).toBe(0);
+  lead.update(1 / 30, 0, 1, 0, false);
+  lead.update(1 / 30, 0, 1, 0, true);
+  expect(lead.x).toBe(0);
+  expect(lead.y).toBe(0);
+});
+
+it("tracks across north and keeps off-screen destinations inside the visible compass", () => {
+  expect(bearingMark(7.75, 0.25, 408)).toEqual({ offset: 44, edge: "" });
+  expect(bearingMark(0.25, -0.25, 408)).toEqual({ offset: -44, edge: "" });
+  expect(bearingMark(0, 0, 95)).toEqual({ offset: 0, edge: "" });
+  expect(bearingMark(0, 1, 408).edge).toBe("");
+  for (const width of [95, 155, 408]) {
+    const left = bearingMark(0, -3, width);
+    const right = bearingMark(0, 3, width);
+    expect(left.edge).toBe("left");
+    expect(right.edge).toBe("right");
+    expect(right.offset).toBeGreaterThan(0);
+    expect(right.offset).toBeLessThanOrEqual(width * 0.34);
+    expect(left.offset).toBe(-right.offset);
+    expect(bearingMark(0, 4, width)).toEqual(left);
+  }
+});
+
 it("rotates walk and dodge inputs together for each quarter turn", () => {
   expect(worldMotion(1, 1, 0)).toEqual({ forwards: 1, sideways: 1 });
   expect(worldMotion(1, 1, 1)).toEqual({ forwards: 1, sideways: -1 });
@@ -58,6 +93,19 @@ it("keeps incoming attacks on the right side of the screen as the camera turns a
 });
 
 const flat = new Float32Array(COLUMNS * ROWS);
+it("keeps a frontal warning above the helmet and contracts the ground ring in the same cue colour", () => {
+  for (const extent of [23, 83, 175]) {
+    const cue = strikeCue(0, -3, 0, 0.01, extent);
+    expect(cue.y).toBeLessThan(-extent - 12);
+    expect(Math.abs(cue.x)).toBeLessThan(0.01);
+  }
+  const early = strikeRing(0.9, "windup");
+  const late = strikeRing(0.21, "dodge");
+  expect(late.radius).toBeLessThan(early.radius);
+  expect(late.color).toBe(warnings.dodge.color);
+  expect(strikeRing(0.1, "covered").color).toBe(warnings.covered.color);
+});
+
 function render(options: Pick<Encounters, "cast" | "wave">) {
   const result: Parameters<Block>[] = [];
   attackEffects((...args) => result.push(args), options, flat);
@@ -103,5 +151,7 @@ it("draws a close arc and distinct ranged attacks, with no effect after recovery
   expect(hit.length).toBeGreaterThan(sweep.length);
   const far = render({ cast: { ...cast, kind: "bolt", hit: true, toZ: 1 } });
   expect(far.some(([, , z]) => z < 5)).toBe(true);
+  const bolt = render({ cast: { ...cast, kind: "bolt", time: 1 - CONTACT.bolt, toZ: 1 } });
+  expect(bolt[0][2]).toBeCloseTo(1);
   expect(render({})).toEqual([]);
 });

@@ -1,7 +1,6 @@
 import { type BufferGeometry, Mesh, MeshStandardMaterial, PointLight, type Scene, Texture } from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { art } from "./landscape";
+import type { VistaAssets } from "./art";
 import { METRE } from "./scale";
 import { Instances } from "./wildlife";
 
@@ -11,36 +10,33 @@ class Prop {
   private readonly batches: Instances[] = [];
   private readonly textures = new Set<Texture>();
   private disposed = false;
-  constructor(scene: Scene, name: string) {
-    new GLTFLoader().load(
-      `${art}${name}.gltf`,
-      ({ scene: model }) => {
-        const groups = new Map<MeshStandardMaterial, BufferGeometry[]>();
-        model.updateMatrixWorld(true);
-        model.traverse(obj => {
-          if (!(obj instanceof Mesh) || !(obj.material instanceof MeshStandardMaterial)) return;
-          const mat = obj.material;
-          for (const entry of Object.values(mat)) if (entry instanceof Texture) this.textures.add(entry);
-          if (mat.transparent) {
-            mat.emissive.setRGB(1.9, 0.56, 0.073);
-            mat.depthWrite = false;
-            mat.forceSinglePass = true;
-          }
-          const pieces = groups.get(mat) ?? [];
-          pieces.push(obj.geometry.applyMatrix4(obj.matrixWorld));
-          groups.set(mat, pieces);
-        });
-        for (const [mat, pieces] of groups) {
-          const mesh = mergeGeometries(pieces);
-          for (const piece of pieces) piece.dispose();
-          if (mesh) this.batches.push(new Instances(scene, mesh, mat, 32, !mat.transparent));
-          else mat.dispose();
+  constructor(scene: Scene, source: VistaAssets["lantern"]) {
+    void source.then(asset => {
+      if (!asset) return;
+      const model = asset.scene;
+      const groups = new Map<MeshStandardMaterial, BufferGeometry[]>();
+      model.updateMatrixWorld(true);
+      model.traverse(obj => {
+        if (!(obj instanceof Mesh) || !(obj.material instanceof MeshStandardMaterial)) return;
+        const mat = obj.material;
+        for (const entry of Object.values(mat)) if (entry instanceof Texture) this.textures.add(entry);
+        if (mat.transparent) {
+          mat.emissive.setRGB(1.9, 0.56, 0.073);
+          mat.depthWrite = false;
+          mat.forceSinglePass = true;
         }
-        if (this.disposed) this.dispose();
-      },
-      undefined,
-      () => console.warn(`Village prop unavailable: ${name}`)
-    );
+        const pieces = groups.get(mat) ?? [];
+        pieces.push(obj.geometry.applyMatrix4(obj.matrixWorld));
+        groups.set(mat, pieces);
+      });
+      for (const [mat, pieces] of groups) {
+        const mesh = mergeGeometries(pieces);
+        for (const piece of pieces) piece.dispose();
+        if (mesh) this.batches.push(new Instances(scene, mesh, mat, 32, !mat.transparent));
+        else mat.dispose();
+      }
+      if (this.disposed) this.dispose();
+    });
   }
   add(x: number, y: number, z: number, angle: number) {
     for (const batch of this.batches) batch.add(x, y, z, METRE, METRE, METRE, "#ffffff", angle);
@@ -62,10 +58,11 @@ export class Provisions {
   private readonly lights = [new PointLight(0xffa153, 0, 1.58, 1.58), new PointLight(0xffa153, 0, 1.58, 1.58)];
   constructor(
     scene: Scene,
-    private readonly clock: { value: number }
+    private readonly clock: { value: number },
+    assets: VistaAssets
   ) {
-    this.lantern = new Prop(scene, "wooden_lantern_01");
-    this.cask = new Prop(scene, "wine_barrel_01");
+    this.lantern = new Prop(scene, assets.lantern);
+    this.cask = new Prop(scene, assets.cask);
     scene.add(...this.lights);
   }
   hang(x: number, y: number, z: number, angle: number) {

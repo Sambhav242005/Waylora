@@ -1,15 +1,15 @@
 import type { Disaster } from "./disasters";
-import { warnOfStrike } from "./effects";
+import { strikeRing, warnings, warnOfStrike, waveStyle } from "./effects";
 import {
+  CONTACT,
   DODGE_SECONDS,
   type Encounters,
   MELEE_RANGE,
   type Monster,
   POWER_INFO,
-  waveRadius,
   windupSeconds
 } from "./encounters";
-import { portrait } from "./figures";
+import { portrait, sweepAngle, sweepPhase } from "./figures";
 import { drawFusion } from "./fusion-art";
 import type { Shrine } from "./sanctuaries";
 import { shrineIcon, WARDEN_SCALE } from "./shrine-art";
@@ -170,10 +170,25 @@ export function drawOverlays(
     shrineIcon(ctx, x, top, size, shrine.power, state, tracked);
     if (tracked && scale >= 5) label(ctx, shrine.name, x, top - size * 0.5 - 5, tone);
   }
-  if (!player && scale <= 4) {
-    ctx.restore();
-    return;
-  }
+  ctx.restore();
+  if (player || scale > 4) drawCombat(ctx, simulation, encounters, originX, originY, scale, time, player);
+}
+
+export function drawCombat(
+  ctx: Brush,
+  simulation: WorldSimulation,
+  encounters: Encounters,
+  originX: number,
+  originY: number,
+  scale: number,
+  time: number,
+  player?: { x: number; z: number }
+) {
+  ctx.save();
+  ctx.font = "600 11px 'Segoe UI', sans-serif";
+  ctx.textAlign = "center";
+  ctx.lineJoin = "round";
+  ctx.imageSmoothingEnabled = false;
   const { a, d } = ctx.getTransform();
   const width = ctx.canvas.width / a,
     height = ctx.canvas.height / d;
@@ -182,9 +197,21 @@ export function drawOverlays(
   const px = originX + (player?.x ?? 0) * scale,
     py = originY + (player?.z ?? 0) * scale;
   for (const monster of encounters.monsters) {
-    if (!monster.hp) continue;
-    if (player && monster.windup)
-      warnOfStrike(ctx, px, py, monster.x - player.x, monster.z - player.z, 0, monster.windup);
+    const hp = encounters.displayHP(monster);
+    if (!hp) continue;
+    const defense = monster.windup ? encounters.defense(monster) : undefined;
+    if (player && defense)
+      warnOfStrike(
+        ctx,
+        px,
+        py,
+        monster.x - player.x,
+        monster.z - player.z,
+        0,
+        monster.windup,
+        defense,
+        figureSize * 0.58
+      );
     const size = monster.guardian ? Math.round(figureSize * WARDEN_SCALE) : figureSize;
     const x = Math.round(originX + monster.x * scale),
       y = Math.round(originY + monster.z * scale);
@@ -196,8 +223,9 @@ export function drawOverlays(
     const top = Math.round(y - 0.94 * size + bob);
     ctx.fillStyle = "#22162695";
     ctx.fillRect(x - 0.31 * size, y - 0.05 * size, 0.62 * size, 0.13 * size);
-    if (windup && player) {
-      ctx.strokeStyle = "#ff5c40";
+    if (defense && player) {
+      const cue = strikeRing(monster.windup / windupSeconds(monster), defense);
+      ctx.strokeStyle = cue.color;
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
@@ -205,7 +233,7 @@ export function drawOverlays(
       ctx.lineTo(px, py);
       ctx.stroke();
       ctx.setLineDash([]);
-      ring(ctx, x, y, size * (0.32 + (monster.windup / windupSeconds(monster)) * 0.36), "#ff5c40");
+      ring(ctx, x, y, size * 0.5 * cue.radius, cue.color);
     } else if (focused || monster.ward) ring(ctx, x, y, size * 0.37, monster.ward ? "#ffd776" : tone);
     ctx.drawImage(sprite(monster), Math.round(x - size / 2), top, size, size);
     const crown = monster.guardian ? Math.max(1, Math.round(size / 19)) : 0;
@@ -216,15 +244,17 @@ export function drawOverlays(
       ctx.fillStyle = tone;
       ctx.fillRect(x - crown, top - 2 * crown, 2 * crown, crown);
     }
-    if (monster.guardian || focused || monster.mode !== "patrol" || monster.hp < monster.maxHp || scale >= 15) {
+    if (monster.guardian || focused || monster.mode !== "patrol" || hp < monster.maxHp || scale >= 15) {
       const bar = Math.max(26, size * 0.75);
       const barY = top - 4 * crown;
       ctx.fillStyle = "#23151e";
       ctx.fillRect(x - bar / 2 - 1, barY - 5, bar + 2, 5);
       ctx.fillStyle = windup ? "#ff5838" : "#ed7968";
-      ctx.fillRect(x - bar / 2, barY - 4, bar * (monster.hp / monster.maxHp), 3);
-      if (focused || windup || scale >= 15)
-        label(ctx, windup ? "Dodge!" : monster.name, x, barY - 9, windup ? "#ff997f" : tone);
+      ctx.fillRect(x - bar / 2, barY - 4, bar * (hp / monster.maxHp), 3);
+      if (focused || windup || scale >= 15) {
+        const warning = defense && warnings[defense];
+        label(ctx, warning?.text ?? monster.name, x, barY - 9, warning?.color ?? tone);
+      }
     }
   }
   if (player) {
@@ -234,20 +264,20 @@ export function drawOverlays(
     if (encounters.dodgeTime > 0) dodgeTrail(ctx, encounters, px, py, size);
     if (ward || grace) ring(ctx, px, py, size * 0.43, grace ? "#c6fff3" : "#ffd776");
     if (wave) {
-      const radius = (waveRadius(wave) || 0.36) * scale;
+      const { rim, color, alpha } = waveStyle(wave);
       ctx.save();
-      ctx.strokeStyle = POWER_INFO[wave.echo ? "Summoning" : wave.powers[0]].color;
-      ctx.globalAlpha = Math.min(1, wave.time * 6);
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = alpha;
       ctx.lineWidth = Math.max(2, scale * 0.11);
       ctx.beginPath();
-      ctx.arc(originX + wave.x * scale, originY + wave.z * scale, radius, 0, Math.PI * 2);
+      ctx.arc(originX + wave.x * scale, originY + wave.z * scale, rim * scale, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
     if (cast?.kind === "slash") {
       const aim = Math.atan2(cast.toZ - cast.z, cast.toX - cast.x);
       const progress = 1 - cast.time / cast.duration;
-      const a = aim + ((0.5 - progress) * Math.PI * 5) / 6;
+      const a = aim - sweepAngle(progress);
       ctx.save();
       ctx.globalAlpha = Math.sin(progress * Math.PI);
       ctx.lineCap = "round";
@@ -258,7 +288,7 @@ export function drawOverlays(
         ctx.arc(
           originX + cast.x * scale,
           originY + cast.z * scale,
-          (0.76 + (MELEE_RANGE - 0.76) * Math.sin(progress * Math.PI) - k * 0.14) * scale,
+          (0.76 + (MELEE_RANGE - 0.76) * Math.sin(sweepPhase(progress) * Math.PI) - k * 0.14) * scale,
           a,
           Math.min(aim + 1.31, a + 1.4)
         );
@@ -268,13 +298,31 @@ export function drawOverlays(
     } else if (cast) {
       const powers = cast.powers;
       for (let k = 0; k < 15; k++) {
-        const t = 1 - cast.time / cast.duration - k * 0.018;
+        const t = (1 - cast.time / cast.duration) / CONTACT.bolt - k * 0.018;
         if (t < 0) break;
+        if (t > 1) continue;
         const x = originX + (cast.x + (cast.toX - cast.x) * t) * scale;
         const y = originY + (cast.z + (cast.toZ - cast.z) * t) * scale - size * (0.45 + 0.26 * Math.sin(t * Math.PI));
         const s = Math.ceil(size * (0.16 - k * 0.009));
         ctx.fillStyle = k === 0 ? "#ffffdf" : POWER_INFO[powers[k % powers.length]].color;
         ctx.fillRect(x - s / 2, y - s / 2, s, s);
+      }
+    }
+    if (cast?.hit) {
+      const progress = 1 - cast.time / cast.duration;
+      const contact = CONTACT[cast.kind];
+      if (progress >= contact) {
+        const burst = (progress - contact) / (1 - contact);
+        ctx.save();
+        ctx.globalAlpha = 1 - burst;
+        ring(
+          ctx,
+          originX + cast.toX * scale,
+          originY + cast.toZ * scale - size * 0.45,
+          size * (0.14 + burst * 0.55),
+          "#fff4bf"
+        );
+        ctx.restore();
       }
     }
     if (familiar) {

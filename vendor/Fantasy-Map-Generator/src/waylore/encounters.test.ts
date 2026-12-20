@@ -40,6 +40,50 @@ function duel(dominant: Discipline = "Machines") {
   return { terrain, battle, foe, player };
 }
 
+it("accepts one late attack press and casts from the player's new position when recovery ends", () => {
+  const { battle, player, foe } = duel();
+  foe.hp = foe.maxHp = 500;
+  expect(battle.press("attack", player, Math.PI)).toBe(true);
+  const first = foe.hp;
+  expect(battle.press("attack", player, Math.PI)).toBe(false);
+  battle.update(battle.cooldown - 0.12, player);
+  expect(battle.press("attack", player, Math.PI)).toBe(true);
+  expect(battle.buffered).toBe("attack");
+  expect(foe.hp).toBe(first);
+  const away = { x: player.x + 3, z: player.z };
+  battle.update(0.12, away);
+  expect(battle.cast).toMatchObject({ ...away, kind: "bolt" });
+  expect(battle.buffered).toBeUndefined();
+  expect(foe.hp).toBeLessThan(first);
+  const second = foe.hp;
+  battle.update(2, away);
+  expect(foe.hp).toBe(second);
+});
+
+it("preserves a dodge direction through a slam and drops queued input on interruption", () => {
+  const { battle, player } = duel();
+  expect(battle.press("slam", player, 0)).toBe(true);
+  battle.update(battle.wave!.duration - 0.15, player);
+  expect(battle.press("attack", player, 0)).toBe(true);
+  expect(battle.press("dodge", player, -1.4)).toBe(true);
+  expect(battle.press("slam", player, 0)).toBe(false);
+  expect(battle.buffered).toBe("dodge");
+  battle.update(0.19, player);
+  expect(battle.cast).toBeUndefined();
+  expect(battle.dodgeHeading).toBe(-1.4);
+  expect(battle.dodgeTime).toBeCloseTo(DODGE_SECONDS - 0.04);
+  battle.update(battle.dodgeTime - 0.1, player);
+  expect(battle.press("fusion", player, 0)).toBe(true);
+  battle.equip(["Magic", "Machines"]);
+  expect(battle.buffered).toBeUndefined();
+  expect(battle.press("attack", player, 0)).toBe(true);
+  battle.hurt(500, "Landslide");
+  battle.update(0.11, player);
+  expect(battle.cast).toBeUndefined();
+  expect(battle.burst).toBeUndefined();
+  expect(battle.charge).toBe(100);
+});
+
 it("populates the same habitat deterministically, adjusting density and anatomy to the story", () => {
   const terrain = plains();
   const sparse = new Encounters(terrain, spawn, { dominant: "Machines", threat: "low" });
@@ -89,6 +133,93 @@ it("keeps the starting player safe while creatures patrol, then chases and teleg
   expect(battle.hp).toBe(100);
   battle.update(2, adjacent);
   expect(battle.hp).toBeLessThan(100);
+});
+
+it("warns about the first incoming blow and calls for a dodge only when a press can cover it", () => {
+  const { battle, foe, player } = duel();
+  battle.update(0.01, player);
+  expect(battle.threat).toBe(foe);
+  expect(battle.defense(foe)).toBe("windup");
+  const second = { ...foe, x: foe.x + 0.35, id: foe.id + 1, windup: DODGE_SECONDS };
+  battle.monsters.push(second);
+  expect(battle.target(player)).toBe(foe);
+  expect(battle.threat).toBe(second);
+  battle.dodgeCooldown = 0.2;
+  expect(battle.defense(second)).toBe("windup");
+  battle.dodgeCooldown = 0;
+  expect(battle.defense(second)).toBe("dodge");
+  expect(battle.press("dodge", player, 0)).toBe(true);
+  expect(battle.defense(second)).toBe("covered");
+  battle.update(DODGE_SECONDS + 0.1, player);
+  expect(battle.hp).toBe(100);
+  expect(battle.threat).toBe(foe);
+  expect(battle.defense(foe)).toBe("move");
+  foe.hp = 0;
+  expect(battle.threat).toBeUndefined();
+});
+
+it("keeps aiming along the cast or fusion and only reports the charge a dodge actually earns", () => {
+  const { battle, player, foe } = duel();
+  foe.hp = foe.maxHp = 500;
+  const side = { x: foe.x + 4, z: foe.z };
+  expect(battle.attack(side)).toBe(true);
+  expect(battle.aim).toBeCloseTo(-Math.PI / 2);
+  battle.update(0.3, side);
+  expect(battle.aim).toBeUndefined();
+  expect(battle.unleash(player)).toBe(true);
+  expect(battle.aim).toBeCloseTo(Math.atan2(foe.x - player.x, foe.z - player.z));
+  battle.update(0.81, player);
+  foe.mode = "strike";
+  foe.windup = 0.25;
+  battle.charge = 90;
+  expect(battle.dodge(0)).toBe(true);
+  battle.update(0.22, player);
+  expect(battle.press("slam", player, 0)).toBe(true);
+  battle.update(0.15, player);
+  expect(battle.message).toContain("Dodged");
+  expect(battle.message).toContain("+10%");
+  expect(battle.charge).toBe(100);
+  expect(battle.wave).toBeDefined();
+});
+
+it("marks one contact at the sweep's impact frame and none for an empty swing or empty slam", () => {
+  const { battle, player, foe } = duel();
+  expect(battle.attack(player)).toBe(true);
+  battle.update(0.12, player);
+  expect(battle.impact).toBeUndefined();
+  expect(foe.hit).toBe(0);
+  expect(battle.displayHP(foe)).toBe(foe.maxHp);
+  battle.update(0.05, player);
+  expect(battle.impact?.kind).toBe("slash");
+  expect(foe.hit).toBeGreaterThan(0);
+  expect(battle.displayHP(foe)).toBe(foe.hp);
+  const hit = battle.impact;
+  battle.update(0.08, player);
+  expect(battle.impact).toBe(hit);
+  battle.update(0.5, player);
+  expect(battle.impact).toBeUndefined();
+  foe.hp = 0;
+  expect(battle.attack(player, undefined, 0)).toBe(true);
+  battle.update(0.2, player);
+  expect(battle.impact).toBeUndefined();
+  battle.update(0.2, player);
+  expect(battle.slam(player)).toBe(true);
+  battle.update(0.42, player);
+  expect(battle.impact).toBeUndefined();
+});
+
+it("saves a lethal shot immediately and removes the target from view when the bolt arrives", () => {
+  const { battle, foe } = duel();
+  const player = { x: foe.x, z: foe.z + 3 };
+  foe.hp = 2;
+  expect(battle.attack(player)).toBe(true);
+  expect(battle.snapshot().wounds).toContainEqual([foe.id, 0]);
+  expect(battle.target(player)).toBeUndefined();
+  battle.update(0.155, player);
+  expect(battle.displayHP(foe)).toBe(2);
+  battle.update(0.01, player);
+  expect(battle.impact?.kind).toBe("bolt");
+  expect(battle.displayHP(foe)).toBe(0);
 });
 
 it("respects blocked ground, cliffs, buildings and impassable channels", () => {

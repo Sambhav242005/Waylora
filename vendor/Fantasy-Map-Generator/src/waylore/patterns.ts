@@ -2,11 +2,14 @@ import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping } f
 import { scatter } from "./frontier";
 
 export type Detail = "high" | "balanced" | "fast";
+export type GraphicsSetting = Detail | "auto";
 
 const detailKey = "waylore-graphics";
-let preference: Detail | undefined;
+let preference: GraphicsSetting | undefined;
+const validSetting = (value: string | null): value is GraphicsSetting =>
+  value === "auto" || value === "fast" || value === "balanced" || value === "high";
 export function chooseDetail(value: string) {
-  if (value !== "fast" && value !== "balanced" && value !== "high") return defaultDetail();
+  if (!validSetting(value)) return defaultDetail();
   preference = value;
   try {
     localStorage.setItem(detailKey, value);
@@ -15,15 +18,52 @@ export function chooseDetail(value: string) {
   }
   return value;
 }
-export function defaultDetail(): Detail {
+export function defaultDetail(): GraphicsSetting {
   if (preference) return preference;
   try {
     const stored = localStorage.getItem(detailKey);
-    if (stored === "fast" || stored === "balanced" || stored === "high") return stored;
+    if (validSetting(stored)) return stored;
   } catch {
     /* Storage is optional. */
   }
   return window.matchMedia("(pointer:coarse)").matches ? "balanced" : "high";
+}
+
+const levels = [
+  { detail: "fast", scale: 0.72 },
+  { detail: "fast", scale: 0.86 },
+  { detail: "fast", scale: 1 },
+  { detail: "balanced", scale: 0.8 },
+  { detail: "balanced", scale: 1 },
+  { detail: "high", scale: 1 }
+] as const;
+
+export class AdaptiveDetail {
+  private level = 4;
+  private elapsed = 0;
+  private frames = 0;
+  private headroom = 0;
+
+  get current() {
+    return levels[this.level];
+  }
+
+  sample(seconds: number) {
+    if (seconds <= 0 || !Number.isFinite(seconds)) return;
+    this.elapsed += Math.min(0.1, seconds);
+    this.frames++;
+    if (this.elapsed < 1.5) return;
+    const fps = this.frames / this.elapsed;
+    this.elapsed = this.frames = 0;
+    // One slow window can shed work. Require four fast windows before
+    // buying it back, especially across the reflection pass boundary.
+    this.headroom = fps > 46 ? this.headroom + 1 : 0;
+    if (fps < 27.5) this.level = Math.max(0, this.level - (fps < 19 ? 2 : 1));
+    if (this.headroom >= 4) {
+      this.level = Math.min(levels.length - 1, this.level + 1);
+      this.headroom = 0;
+    }
+  }
 }
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;

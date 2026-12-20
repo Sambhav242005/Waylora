@@ -18,23 +18,43 @@ import {
   Vector3,
   WebGLRenderer
 } from "three";
-import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { Architecture } from "./architecture";
+import { loadVistaAssets, type VistaAssets } from "./art";
 import { Beasts, crests } from "./beasts";
-import { attackEffects, warnOfStrike } from "./effects";
-import { DODGE_SECONDS, type Encounters, HURT_SECONDS, type Monster, POWER_INFO, SWING_SECONDS } from "./encounters";
+import { attackEffects, strikeRing, warnings, warnOfStrike, waveStyle } from "./effects";
+import {
+  DODGE_SECONDS,
+  type Encounters,
+  HURT_SECONDS,
+  type Monster,
+  POWER_INFO,
+  SWING_SECONDS,
+  strikeReach,
+  windupSeconds
+} from "./encounters";
 import type { Block, TravellerAction } from "./figures";
 import type { Frontier } from "./frontier";
 import { fusionEffects } from "./fusion-art";
+import { GroundRings } from "./ground-rings";
 import { Inhabitants } from "./inhabitants";
 import type { RoadStop } from "./journey";
 import { Knight } from "./knight";
-import { art, Landscape, Materials } from "./landscape";
-import { Lighting } from "./lighting";
+import { Landscape, Materials } from "./landscape";
+import { drawScene, Lighting } from "./lighting";
 import { Particles } from "./particles";
-import { type Detail, defaultDetail, renderRatio } from "./patterns";
+import { AdaptiveDetail, type Detail, defaultDetail, type GraphicsSetting, renderRatio } from "./patterns";
 import type { Shrine } from "./sanctuaries";
-import { BEAST_SCALE, cameraRig, clearSlope, FOLLOW_DISTANCE, face, stride, TRAVELLER_SCALE } from "./scale";
+import {
+  BEAST_SCALE,
+  CameraLead,
+  cameraRig,
+  clearSlope,
+  FOLLOW_DISTANCE,
+  face,
+  METRE,
+  stride,
+  TRAVELLER_SCALE
+} from "./scale";
 import { frontage } from "./scenery";
 import { shrineModel, WARDEN_SCALE, wardenCrown } from "./shrine-art";
 import { shrineState } from "./shrine-hunt";
@@ -44,6 +64,7 @@ import { COLUMNS, cellAt, inside, type Terrain, variation } from "./terrain";
 import { Woodland } from "./wildlife";
 
 const turn = Math.PI / 2;
+const recoil = { slash: 0.0035, bolt: 0.001, slam: 0.005, fusion: 0.004, dodge: 0, hurt: -0.003 };
 const matrix = new Matrix4();
 const tone = new Color();
 const point = new Vector3();
@@ -177,6 +198,9 @@ class Details {
 
 export interface SceneFrame {
   roaming: boolean;
+  reduced: boolean;
+  dx: number;
+  dz: number;
   x: number;
   z: number;
   heading: number;
@@ -184,6 +208,7 @@ export interface SceneFrame {
   steps: number;
   time: number;
   dt: number;
+  elapsed: number;
   width: number;
   height: number;
   route: number[];
@@ -200,6 +225,7 @@ export class Vista {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera(56, 1, 0.019, 300);
+  private readonly lead = new CameraLead();
   private readonly sky = new HemisphereLight("#ffeed9", "#b4c3e6", 2);
   private readonly sun = new DirectionalLight("#ffe0a5", 2);
   private readonly fog = new Fog("#dcdfcd", 15, 38);
@@ -207,7 +233,8 @@ export class Vista {
   private readonly torches = [-1, 1].map(() => new PointLight("#ff922f", 0, 2.65, 1.55));
   private readonly terrain: Terrain;
   private readonly maps: Materials;
-  private detail = defaultDetail();
+  private detail: Detail = "high";
+  private adaptive?: AdaptiveDetail;
   private readonly land: Landscape;
   private readonly knight = new Knight(this.scene);
   private readonly beasts: Beasts;
@@ -218,6 +245,7 @@ export class Vista {
   private readonly particles: Particles;
   private readonly woodland: Woodland;
   private readonly actors = new Details(this.scene, 9000, true);
+  private readonly rings = new GroundRings(this.scene);
   private readonly faded = new Details(this.scene, 3600, false);
   private env?: Texture;
   private disposed = false;
@@ -248,6 +276,7 @@ export class Vista {
     this.targetPitch = Math.max(-0.32, Math.min(1.05, this.targetPitch + dy * 1.82));
   }
   resetView(pitch = 0) {
+    this.lead.reset();
     this.targetPitch = this.pitch = pitch;
     this.direction = 4 * Math.round(this.direction / 4);
     this.bearing = this.direction * turn;
@@ -256,17 +285,32 @@ export class Vista {
     this.lift = 0;
   }
 
-  setDetail(value: Detail) {
+  setDetail(value: GraphicsSetting) {
+    if (value === "auto") {
+      this.adaptive = new AdaptiveDetail();
+      this.applyDetail(this.adaptive.current.detail);
+    } else {
+      this.adaptive = undefined;
+      this.applyDetail(value);
+    }
+  }
+
+  private applyDetail(value: Detail) {
     this.detail = value;
+    this.canvas.dataset.quality = value;
     const size = value === "high" ? 2048 : value === "balanced" ? 1536 : 1024;
     this.sun.shadow.mapSize.set(size, size);
     this.sun.shadow.normalBias = 14 / size;
   }
-  constructor(private readonly field: Frontier) {
+  constructor(
+    private readonly field: Frontier,
+    assets?: VistaAssets
+  ) {
     const terrain = field.terrain;
     this.terrain = terrain;
     this.maps = new Materials(terrain.seed);
     this.beasts = new Beasts(this.scene, field);
+    this.camera.layers.enable(1);
     this.canvas.className = "vista";
     this.canvas.setAttribute("aria-hidden", "true");
     this.renderer = new WebGLRenderer({
@@ -275,7 +319,7 @@ export class Vista {
       alpha: true,
       powerPreference: "high-performance"
     });
-    this.setDetail(this.detail);
+    this.setDetail(defaultDetail());
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.03;
     if (this.renderer.extensions.has("EXT_color_buffer_float"))
@@ -290,27 +334,20 @@ export class Vista {
     this.scene.add(this.sun, this.sun.target, this.sky, ...this.torches);
     this.scene.fog = this.fog;
     this.scene.background = this.fog.color;
-    this.skyline = new Skyline(this.scene, terrain.seed, this.maps.noise, this.clock);
+    assets ??= loadVistaAssets();
+    this.skyline = new Skyline(this.scene, terrain.seed, this.maps.noise, this.clock, assets.mountains);
     this.land = new Landscape(this.scene, field, this.maps, this.clock, this.fog.color);
     this.particles = new Particles(this.scene, terrain.seed, this.maps.noise, this.clock);
     this.woodland = new Woodland(this.scene, field, this.maps, this.clock);
-    this.buildings = new Architecture(this.scene, field, this.maps, this.clock);
-    new HDRLoader().load(
-      `${art}twilight.hdr`,
-      env => {
-        if (this.disposed) {
-          env.dispose();
-          return;
-        }
-        env.mapping = EquirectangularReflectionMapping;
-        this.env = env;
-        this.scene.environment = env;
-
-        this.scene.environmentRotation.y = 1.3;
-      },
-      undefined,
-      () => console.warn("Using the ambient sky.")
-    );
+    this.buildings = new Architecture(this.scene, field, this.maps, this.clock, assets);
+    void assets.environment.then(env => {
+      if (!env) return;
+      if (this.disposed) return env.dispose();
+      env.mapping = EquirectangularReflectionMapping;
+      this.env = env;
+      this.scene.environment = env;
+      this.scene.environmentRotation.y = 1.3;
+    });
     Object.assign(this.faded.mesh.material, { transparent: true, opacity: 0.055, depthWrite: false });
     this.levels = terrain.ground.map((h, i) =>
       terrain.water[i] === 1
@@ -333,6 +370,7 @@ export class Vista {
     this.env?.dispose();
     this.maps.dispose();
     this.actors.dispose();
+    this.rings.dispose();
     this.faded.dispose();
 
     this.sun.shadow.dispose();
@@ -544,6 +582,11 @@ export class Vista {
     const ground = (x: number, z: number) => Math.max(0, this.field.height(x, z));
     const playerY = Math.max(0, this.field.height(x, z));
     const { familiar, cast, wave, burst, powers, hurtTime, dodgeTime, dodgeHeading } = encounters;
+    this.rings.begin(this.land.originX, this.land.originZ);
+    if (wave) {
+      const { rim, color, alpha } = waveStyle(wave);
+      this.rings.add(ground, wave.x, wave.z, rim, 0.09 + rim * 0.085, color, alpha);
+    }
     const strike = cast ?? wave ?? burst;
     const dodging = dodgeTime > 0;
     const progress = dodging ? 1 - dodgeTime / DODGE_SECONDS : strike ? 1 - strike.time / strike.duration : 0;
@@ -560,12 +603,7 @@ export class Vista {
                 ? "summon"
                 : "cast"
               : undefined;
-    const focus = burst?.targets[0];
-    const aim = cast
-      ? Math.atan2(cast.toX - cast.x, cast.toZ - cast.z)
-      : burst && focus && burst.art.range
-        ? Math.atan2(focus.x - burst.x, focus.z - burst.z)
-        : heading;
+    const aim = encounters.aim ?? heading;
     this.facing = dodging ? dodgeHeading : face(this.facing, aim, dt * (cast || burst ? 2 : 1));
     this.walk += (Number(moving) - this.walk) * (1 - Math.exp(-19 * dt));
     const box = actors.at(x, playerY, z, this.facing, TRAVELLER_SCALE);
@@ -638,33 +676,36 @@ export class Vista {
       if (Math.abs(monster.x - x) > 28 || Math.abs(monster.z - z) > 28) continue;
       const y = Math.max(0, this.field.height(monster.x, monster.z));
       const toward = Math.atan2(x - monster.x, z - monster.z);
+      const hp = encounters.displayHP(monster);
       let gait = this.gaits.get(monster);
       if (!gait) {
-        if (!monster.hp) continue;
-        gait = { x: monster.x, z: monster.z, step: 0, angle: toward, moving: 0, hp: monster.hp, damage: 0, impact: 0 };
+        if (!hp) continue;
+        gait = { x: monster.x, z: monster.z, step: 0, angle: toward, moving: 0, hp, damage: 0, impact: 0 };
         this.gaits.set(monster, gait);
       }
-      if (gait.hp !== monster.hp) {
-        gait.damage = gait.hp - monster.hp;
+      if (gait.hp !== hp) {
+        gait.damage = gait.hp - hp;
         gait.impact = time;
-        gait.hp = monster.hp;
+        gait.hp = hp;
       }
-      if (!monster.hp) {
+      if (!hp) {
         const elapsed = (time - gait.impact) / 0.52;
         if (elapsed < 1)
           for (let j = 0; j < 19; j++) {
-            const r = 0.08 + elapsed * (0.2 + (j % 5) * 0.094),
+            const r = 0.15 + (1 - (1 - elapsed) ** 3) * (0.2 + (j % 5) * 0.094),
               a = j * 2.4;
-            const size = (1 - elapsed) * 0.185;
+            const size = (1 - elapsed) * (0.035 + (j % 3) * 0.016);
             actors.box(
               monster.x + Math.sin(a) * r,
               y + 0.17 + (j % 7) * 0.095 + Math.sin(elapsed * Math.PI) * 0.5,
               monster.z + Math.cos(a) * r,
-              size,
-              size,
-              size,
+              size * 0.7,
+              size * 2.2,
+              size * 0.65,
               j % 2 ? "#ffdc91" : POWER_INFO[monster.powers[0]].color,
-              a
+              a,
+              1.6,
+              a + elapsed * 4.5
             );
           }
         continue;
@@ -687,36 +728,30 @@ export class Vista {
       if (monster.guardian) wardenCrown(body, monster.guardian, time, crownHeight(monster));
       if (monster.swing) {
         const progress = 1 - monster.swing / SWING_SECONDS;
-        const reach = Math.min(4.5, Math.hypot(x - monster.x, z - monster.z));
+        const reach = Math.min(strikeReach(monster), Math.hypot(x - monster.x, z - monster.z));
         for (let j = 0; j < 14; j++) {
           const a = toward + (progress - j * 0.018 - 0.42) * 1.7;
           const r = reach * (0.4 + 0.6 * Math.sin(progress * Math.PI));
-          const size = (1 - j / 15) * 0.13;
+          const size = (1 - j / 15) * 0.08;
+          const cx = monster.x + Math.sin(a) * r,
+            cz = monster.z + Math.cos(a) * r;
           actors.box(
-            monster.x + Math.sin(a) * r,
-            y + 0.33,
-            monster.z + Math.cos(a) * r,
-            size,
+            cx,
+            ground(cx, cz) + 0.23 + 0.11 * Math.sin(progress * Math.PI),
+            cz,
+            size + 0.05 * r,
             0.05,
             size,
-            j < 4 ? "#fff7af" : "#ff5532"
+            j < 4 ? "#fff7af" : "#ff5532",
+            a
           );
         }
       }
       if (monster.windup || monster.ward) {
-        for (let j = 0; j < 12; j++) {
-          const theta = time * 4 + (j * Math.PI) / 6;
-          actors.box(
-            monster.x + scale * 0.9 * Math.sin(theta),
-            y + 0.08,
-            monster.z + scale * 0.9 * Math.cos(theta),
-            0.16,
-            0.14,
-            0.16,
-            monster.windup ? "#ff4d22" : "#ffce52",
-            theta
-          );
-        }
+        const cue = monster.windup
+          ? strikeRing(monster.windup / windupSeconds(monster), encounters.defense(monster))
+          : { radius: 0.82, color: "#ffce52" };
+        this.rings.add(ground, monster.x, monster.z, scale * cue.radius, 0.105, cue.color, monster.windup ? 1 : 0.65);
       }
     }
     if (familiar) {
@@ -746,6 +781,7 @@ export class Vista {
     }
     if (burst) fusionEffects(actors.at(0, 0, 0), burst, ground);
     else attackEffects(actors.at(0, 0, 0), encounters, ground);
+    this.rings.upload();
     actors.upload();
   }
 
@@ -827,7 +863,9 @@ export class Vista {
         if (loc) label(goal.name, loc[0], loc[1], "#ffdb79");
       }
     }
-    const center = project(x, z, 0.55 * TRAVELLER_SCALE);
+    const center = encounters.threat && project(x, z, 0.95 * METRE);
+    const crest = center && project(x, z, 2 * METRE);
+    const halfHeight = center && crest ? Math.abs(center[1] - crest[1]) : 0;
     const target = encounters.target(frame, i => simulation.blocked(i));
     for (const m of encounters.monsters) {
       if (Math.abs(x - m.x) > 17 || Math.abs(z - m.z) > 17) continue;
@@ -846,8 +884,11 @@ export class Vista {
           ctx.restore();
         }
       }
-      if (!m.hp) continue;
-      if (center && m.windup) warnOfStrike(ctx, center[0], center[1], m.x - x, m.z - z, this.bearing, m.windup);
+      const hp = encounters.displayHP(m);
+      if (!hp) continue;
+      const defense = m.windup ? encounters.defense(m) : undefined;
+      if (center && defense)
+        warnOfStrike(ctx, center[0], center[1], m.x - x, m.z - z, this.bearing, m.windup, defense, halfHeight);
       const loc = project(m.x, m.z, barHeight, !!m.guardian);
       if (!loc || (!m.windup && this.hiddenFromCamera(m.x, m.z))) continue;
       const [px, py] = loc;
@@ -856,8 +897,9 @@ export class Vista {
       ctx.fillStyle = "#211a23";
       ctx.fillRect(px - w / 2 - 2, py - 2, w + 4, 7);
       ctx.fillStyle = m.hit ? "#ffef97" : "#ff7060";
-      ctx.fillRect(px - w / 2, py, (w * m.hp) / m.maxHp, 3);
-      label(m.windup ? "Dodge!" : m.name, px, py - 7, m.windup ? "#ff8c6b" : POWER_INFO[m.powers[0]].color);
+      ctx.fillRect(px - w / 2, py, (w * hp) / m.maxHp, 3);
+      const warning = defense && warnings[defense];
+      label(warning?.text ?? m.name, px, py - 7, warning?.color ?? POWER_INFO[m.powers[0]].color);
     }
   }
 
@@ -865,28 +907,39 @@ export class Vista {
     const { width, height, simulation, x, z, dt } = frame;
     const { camera, renderer, sun, fog, sky } = this;
     if (renderer.getContext().isContextLost()) throw Error("3D graphics context lost.");
-    const ratio = renderRatio(this.detail, width, height, window.devicePixelRatio);
+    // Use actual frame intervals, independent of combat freezes or fixed-step catch-up.
+    this.adaptive?.sample(frame.elapsed);
+    const tier = this.adaptive?.current;
+    if (tier && tier.detail !== this.detail) this.applyDetail(tier.detail);
+    const ratio = renderRatio(this.detail, width, height, window.devicePixelRatio) * (tier?.scale ?? 1);
     if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
-    if (
+    const resized =
       this.canvas.width !== Math.floor(width * renderer.getPixelRatio()) ||
       this.canvas.height !== Math.floor(height * renderer.getPixelRatio()) ||
-      camera.aspect !== width / height
-    ) {
-      renderer.setSize(width, height, false);
-      // Reserve the lower part of a portrait screen for thumb controls. The
-      // view offset applies to projected strike cues and health bars as well.
-      const portrait = height > width && width <= 760;
-      const compact = height < 635;
-      camera.fov = portrait ? (compact ? 74 : 66) : 56;
-      const floor = portrait ? (compact ? 0.107 : 0.066) : 0;
-      camera.setViewOffset(width, height, 0, height * floor, width, height);
-    }
+      camera.aspect !== width / height;
+    if (resized) renderer.setSize(width, height, false);
     this.land.update(x, z, simulation, this.detail);
     const px = x - this.land.originX,
       pz = z - this.land.originZ;
     const lerp = 1 - Math.exp(-12 * dt);
-    this.bearing += (this.direction * turn - this.bearing) * lerp;
-    this.distance += (this.targetDistance - this.distance) * lerp;
+    const turnEase = frame.reduced ? 1 : lerp;
+    this.bearing += (this.direction * turn - this.bearing) * turnEase;
+    this.distance += (this.targetDistance - this.distance) * turnEase;
+    this.lead.update(dt, this.bearing, frame.dx, frame.dz, frame.reduced);
+    const impact = frame.encounters.impact;
+    const kick =
+      !frame.reduced && impact ? recoil[impact.kind] * (1 - impact.age / 0.24) ** 3 * Math.cos(impact.age * 42) : 0;
+    // Shift the projection together with health bars and strike cues.
+    const portrait = height > width && width <= 760;
+    const compact = height < 635;
+    const floor = portrait ? (compact ? 0.107 : 0.066) : 0;
+    const span = Math.min(width, height);
+    const offsetX = this.lead.x * span;
+    const offsetY = floor * height + this.lead.y * span + kick * Math.min(900, span);
+    if (resized || camera.view?.offsetX !== offsetX || camera.view?.offsetY !== offsetY) {
+      camera.fov = portrait ? (compact ? 74 : 66) : 56;
+      camera.setViewOffset(width, height, offsetX, offsetY, width, height);
+    }
     const level = Math.max(0, this.field.height(x, z));
     this.altitude =
       this.altitude === undefined || Math.abs(level - this.altitude) > 2
@@ -896,7 +949,7 @@ export class Vista {
     const rig = cameraRig(this.distance);
     const close = Math.max(0, 1 - Math.max(0, this.distance - 5) / 9);
     rig.elevation -= close * (this.distance * 0.205);
-    this.pitch += (this.targetPitch - this.pitch) * lerp;
+    this.pitch += (this.targetPitch - this.pitch) * turnEase;
     rig.focus += close * 0.222 - Math.min(0, this.pitch) * this.distance * 0.26;
     rig.elevation = Math.max(0.143, rig.elevation + this.pitch * this.distance);
     const sx = Math.sin(this.bearing),
@@ -931,7 +984,7 @@ export class Vista {
     this.skyline.update(camera.position, this.env, light, fog.color, sun, storm);
     const haze = storm ? 0.024 : 0.0065 + low * 0.005;
     this.clock.value = frame.time;
-    this.woodland.update(x, z, this.bearing, this.land, simulation, this.detail, this.distance);
+    this.woodland.update(x, z, this.bearing, this.land, simulation, this.detail, this.distance, camera);
     this.actors.originX = this.land.originX;
     this.actors.originZ = this.land.originZ;
     this.landscape(frame);
@@ -952,7 +1005,7 @@ export class Vista {
     // camera creates it on the first frame of a new renderer.
     if (sun.shadow.map?.depthTexture) this.land.sea.reflect(renderer, this.scene, camera, this.detail);
     if (this.lighting) this.lighting.draw(renderer, this.scene, camera, this.detail, frame.time, haze);
-    else renderer.render(this.scene, camera);
+    else drawScene(renderer, this.scene, camera);
     this.overlay(frame, ctx);
   }
 }

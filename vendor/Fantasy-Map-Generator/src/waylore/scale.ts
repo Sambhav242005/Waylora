@@ -16,7 +16,7 @@ export function worldMotion(forward: number, right: number, bearing: number) {
   const cardinal = Number.isInteger(bearing);
   const cos = cardinal ? Math.round(Math.cos(angle)) : Math.cos(angle),
     sin = cardinal ? Math.round(Math.sin(angle)) : Math.sin(angle);
-  return { forwards: forward * cos + right * sin, sideways: right * cos - forward * sin };
+  return { forwards: forward * cos + right * sin || 0, sideways: right * cos - forward * sin || 0 };
 }
 
 export function cameraRig(distance: number) {
@@ -24,6 +24,28 @@ export function cameraRig(distance: number) {
     elevation: distance * (0.57 + Math.max(0, distance - 14) * 0.03),
     focus: Math.min(1.915, distance * (1.915 / 14))
   };
+}
+
+export class CameraLead {
+  x = 0;
+  y = 0;
+
+  reset() {
+    this.x = this.y = 0;
+  }
+
+  update(dt: number, bearing: number, dx: number, dz: number, reduced: boolean) {
+    if (reduced) return this.reset();
+    if (!dt) return;
+    const sin = Math.sin(bearing),
+      cos = Math.cos(bearing);
+    const scale = 1 / Math.max(1.45 * dt, Math.hypot(dx, dz));
+    const response = 1 - Math.exp(-9 * dt);
+    this.x += ((dx * cos - dz * sin) * scale * 0.044 - this.x) * response;
+    this.y += ((dx * sin + dz * cos) * scale * 0.026 - this.y) * response;
+    if (Math.abs(this.x) < 0.00005) this.x = 0;
+    if (Math.abs(this.y) < 0.00005) this.y = 0;
+  }
 }
 
 // Keep the line from the traveller to the camera above intervening terrain.

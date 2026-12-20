@@ -9,8 +9,6 @@ import {
   type Texture,
   Vector3
 } from "three";
-import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
-import { art } from "./landscape";
 
 // Two HDR panoramas share a horizon. Use the mountain range at low elevations
 // and restore the sunset clouds overhead. Fog blends into the streamed ground.
@@ -18,7 +16,13 @@ export class Skyline {
   private readonly sky;
   private mountains?: Texture;
   private disposed = false;
-  constructor(scene: Scene, seed: number, noise: Texture, clock: { value: number }) {
+  constructor(
+    scene: Scene,
+    seed: number,
+    noise: Texture,
+    clock: { value: number },
+    mountains: Promise<Texture | undefined>
+  ) {
     const material = new ShaderMaterial({
       side: BackSide,
       depthWrite: false,
@@ -83,7 +87,8 @@ export class Skyline {
     this.sky.renderOrder = 999;
     this.sky.visible = false;
     scene.add(this.sky);
-    new HDRLoader().load(`${art}alps.hdr`, texture => {
+    void mountains.then(texture => {
+      if (!texture) return;
       if (this.disposed) texture.dispose();
       else this.mountains = texture;
     });

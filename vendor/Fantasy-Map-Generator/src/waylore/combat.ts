@@ -1,5 +1,6 @@
 import { ensureEl as el } from "@/utils/node-utils";
-import { Encounters, MELEE_RANGE, POWER_INFO } from "./encounters";
+import { warnings } from "./effects";
+import { type CombatAction, Encounters, MELEE_RANGE, POWER_INFO, windupSeconds } from "./encounters";
 import { drawGlyph, openGuide } from "./field-guide";
 import type { Shrine } from "./sanctuaries";
 import { worldShrines } from "./shrine-hunt";
@@ -10,6 +11,8 @@ interface Position {
   x: number;
   z: number;
 }
+
+const touch = matchMedia("(pointer: coarse)");
 
 function text(id: string, value: string) {
   const node = el(id);
@@ -73,7 +76,8 @@ export class Combat {
     const button = el("fusion");
     button.style.setProperty("--charge", paired ? `${charge}%` : "0%");
     button.classList.toggle("charged", paired && charge === 100);
-    text("fusion-key", paired ? (charge === 100 ? "X · Ready" : `X · ${charge}%`) : "X · Fusion");
+    const label = paired ? (charge === 100 ? "Ready" : `${charge}%`) : "Fusion";
+    text("fusion-key", touch.matches ? label : `X · ${label}`);
   }
 
   guide(player: Position, arts = false) {
@@ -88,12 +92,22 @@ export class Combat {
     );
   }
 
-  attack(player: Position, heading: number, action: "attack" | "slam" | "fusion") {
-    if (action === "fusion") this.encounters.unleash(player, this.blocked);
-    else if (action === "slam") this.encounters.slam(player, this.blocked);
-    else this.encounters.attack(player, this.blocked, heading);
-    this.until = performance.now() + 2350;
+  press(player: Position, heading: number, action: CombatAction) {
+    const scene = this.encounters;
+    const accepted = scene.press(action, player, heading, this.blocked);
+    if (action !== "dodge" && !scene.buffered && (accepted || action === "fusion"))
+      this.until = performance.now() + 2350;
+    this.showBuffer();
     this.persist();
+  }
+
+  private showBuffer() {
+    const action = this.encounters.buffered;
+    const bar = el("battle-actions");
+    if (bar.dataset.queued !== action) {
+      if (action) bar.dataset.queued = action;
+      else delete bar.dataset.queued;
+    }
   }
 
   claim(shrine: Shrine, player: Position) {
@@ -122,9 +136,13 @@ export class Combat {
     this.persist();
   }
 
-  update(dt: number, position: Position, time: number) {
+  tick(dt: number, position: Position) {
+    this.encounters.update(dt, position, this.blocked);
+  }
+
+  refresh(position: Position, time: number) {
     const scene = this.encounters;
-    scene.update(dt, position, this.blocked);
+    this.showBuffer();
     if (this.saved !== scene.revision || scene.message !== this.lastMessage) {
       this.until = time + 2350;
       this.lastMessage = scene.message;
@@ -145,32 +163,48 @@ export class Combat {
       el("slam").style.setProperty("--ready", `${slam}%`);
       this.lastSlam = slam;
     }
-    text("slam-key", scene.slamCooldown ? `F · ${Math.ceil(scene.slamCooldown)}s` : "F");
+    const f = touch.matches ? "" : "F";
+    text("slam-key", scene.slamCooldown ? `${f ? "F · " : ""}${Math.ceil(scene.slamCooldown)}s` : f);
     const dodge = Math.round(100 * scene.dodgeReadiness);
     if (dodge !== this.lastDodge) {
       el("dodge").style.setProperty("--ready", `${dodge}%`);
       this.lastDodge = dodge;
     }
-    text("dodge-key", scene.dodgeCooldown ? `${scene.dodgeCooldown.toFixed(1)}s` : "Shift");
+    text(
+      "dodge-key",
+      scene.dodgeCooldown ? `${(Math.ceil(scene.dodgeCooldown * 10) / 10).toFixed(1)}s` : touch.matches ? "" : "Shift"
+    );
     const target = scene.target(position, this.blocked);
     const distance = target ? Math.hypot(position.x - target.x, position.z - target.z) : Infinity;
     const atRange = scene.cast ? scene.cast.kind === "bolt" : distance > MELEE_RANGE && distance <= scene.range;
     text("attack-name", atRange ? "Cast" : "Sweep");
-    el("enemy").hidden = !target;
-    if (target) {
+    const enemy = el("enemy");
+    const threat = scene.threat;
+    enemy.hidden = !target && !threat;
+    if (threat) {
+      const defense = scene.defense(threat);
+      const warning = warnings[defense];
+      if (enemy.dataset.defense !== defense) {
+        enemy.dataset.defense = defense;
+        enemy.style.setProperty("--cue", warning.color);
+      }
+      enemy.style.setProperty("--windup", `${Math.round((1 - threat.windup / windupSeconds(threat)) * 100)}%`);
+      text("enemy", `${threat.name} · ${warning.text}`);
+    } else if (enemy.dataset.defense) delete enemy.dataset.defense;
+    if (target && !threat) {
       const r = Math.ceil(distance);
       const art = scene.charge === 100 ? scene.fusion : undefined;
-      const detail = target.windup
-        ? "Dodge!"
-        : r > scene.range
+      const detail =
+        r > scene.range
           ? art && distance <= art.range
-            ? `${r} tiles · ${art.name} (X)`
+            ? `${r} tiles · ${art.name}${touch.matches ? "" : " (X)"}`
             : `${r} tiles · get closer`
-          : `${target.hp} HP`;
+          : `${scene.displayHP(target)} HP`;
       text("enemy", `${target.name} · ${target.powers.join(" + ")} · ${detail}`);
     }
     el("combat-result").hidden = !scene.message || time > this.until;
     text("combat-result", scene.message);
+    return Boolean(threat && scene.defense(threat) === "dodge");
   }
 
   disaster() {

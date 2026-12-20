@@ -1,4 +1,5 @@
 import {
+  DirectionalLight,
   Matrix4,
   PerspectiveCamera,
   PlaneGeometry,
@@ -7,16 +8,23 @@ import {
   Scene,
   Vector3,
   Vector4,
-  type WebGLRenderer
+  type WebGLRenderer,
+  type WebGLRenderTarget
 } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { expect, it, vi } from "vitest";
+import { loadVistaAssets } from "./art";
 import { treeModel, understory } from "./boughs";
 import { Frontier } from "./frontier";
-import { patchGeometry, RidgeGrid, refinePatch } from "./landscape";
+import { GroundRings } from "./ground-rings";
+import { focusRelief, patchGeometry, RidgeGrid, refinePatch } from "./landscape";
+import { drawScene, Lighting } from "./lighting";
 import { Particles } from "./particles";
-import { Meadow, periodic, poissonSquare, renderRatio, turbulence } from "./patterns";
+import { AdaptiveDetail, Meadow, periodic, poissonSquare, renderRatio, turbulence } from "./patterns";
 import type { Terrain } from "./terrain";
 import { currentField, mirrorView, Water } from "./water";
+import { FoliageView } from "./wildlife";
 
 function wild(seed = 31821) {
   return new Frontier({ seed } as Terrain, new Uint8Array());
@@ -96,6 +104,52 @@ it("preserves tile heights, slopes and patch edges when refining land across sig
     east.dispose();
   }
 });
+it("keeps every relief triangle near the player and stitches distant ground across signed patch edges", () => {
+  const field = wild();
+  const span = 32,
+    steps = 4;
+  const edges = new Map<string, number>();
+  let totalArea = 0,
+    drawn = 0;
+  for (const a of [-1, 0]) {
+    const base = patchGeometry(field, a, -7, span);
+    const patch = refinePatch(base, span, steps);
+    focusRelief(patch, span, steps, 2 - a * span, 14);
+    const p = patch.getAttribute("position"),
+      indices = patch.index!.array;
+    drawn += patch.drawRange.count;
+    for (let i = 0; i < patch.drawRange.count; i += 3) {
+      const corners = [0, 1, 2].map(k => {
+        const idx = indices[i + k];
+        return { x: p.getX(idx) + a * span, z: p.getZ(idx) };
+      });
+      const [u, v, w] = corners;
+      const area = (v.z - u.z) * (w.x - u.x) - (v.x - u.x) * (w.z - u.z);
+      if (!(area > 0)) throw new Error("Flipped or empty terrain triangle");
+      totalArea += area / 2;
+      for (const [j, p] of corners.entries()) {
+        const q = corners[(j + 1) % 3];
+        if (
+          Math.abs(p.x - 2) <= 11 &&
+          Math.abs(p.z - 14) <= 11 &&
+          Math.hypot(p.x - q.x, p.z - q.z) > Math.SQRT2 / steps
+        )
+          throw new Error("Missing relief inside the displacement radius");
+        if (p.x === q.x && (p.x === 0.5 - span || p.x === span + 0.5)) continue;
+        if (p.z === q.z && (p.z === 0.5 || p.z === 0.5 + span)) continue;
+        const edge = [`${p.x},${p.z}`, `${q.x},${q.z}`].sort().join("/");
+        edges.set(edge, (edges.get(edge) ?? 0) + 1);
+      }
+    }
+    patch.dispose();
+    base.dispose();
+  }
+  expect(totalArea).toBe(2 * span * span);
+  expect([...edges.values()].every(n => n === 2)).toBe(true);
+  expect(drawn).toBeGreaterThan(0);
+  expect(drawn).toBeLessThan(0.4 * 2 * span * span * steps ** 2 * 6);
+});
+
 it("grows finite, seeded oak and pine branches and separates leaf masks in the atlas", () => {
   for (const oak of [true, false]) {
     const near = treeModel(oak, true, 157),
@@ -114,6 +168,38 @@ it("grows finite, seeded oak and pine branches and separates leaf masks in the a
       const uv = model.leaves.getAttribute("uv");
       expect(uv.array.every((n, k) => k % 2 === 0 || (oak ? n > 0.5 : n < 0.5))).toBe(true);
     }
+  }
+});
+
+it("culls hidden foliage but keeps off-axis edges and reflected trees for each camera shape", () => {
+  for (const [w, h] of [
+    [1440, 900],
+    [390, 844]
+  ]) {
+    const camera = new PerspectiveCamera(62, w / h, 0.019, 300);
+    camera.setViewOffset(w, h, w * -0.04, h * 0.06, w, h);
+    camera.position.set(5, 3, 4);
+    camera.lookAt(5, 1, 0);
+    const view = new FoliageView(camera);
+    expect(view.visible(5, 0, -8, 1, false)).toBe(true);
+    expect(view.visible(5, 0, 16, 1, false)).toBe(false);
+    expect(view.visible(36, 0, -1, 1, true)).toBe(false);
+    let reflectedOnly = 0;
+    for (let z = -33; z <= 6; z += 2) {
+      for (let x = -19; x <= 26; x += 2) {
+        for (const y of [0, 1, 3, 6, 12]) {
+          const inside = (p: Vector3) => Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z)) < 1;
+          const direct = inside(new Vector3(x, y, z).project(camera));
+          const mirror = inside(new Vector3(x, -y, z).project(camera));
+          if (direct) expect(view.visible(x, y, z, 0, false)).toBe(true);
+          if (mirror && !direct) {
+            reflectedOnly++;
+            expect(view.visible(x, y, z, 0, true)).toBe(true);
+          }
+        }
+      }
+    }
+    expect(reflectedOnly).toBeGreaterThan(0);
   }
 });
 
@@ -230,6 +316,39 @@ it("reuses ridge strips on a westward step and matches a cold generation bit for
   cold.dispose();
 });
 
+it("hugs a signed hillside at the exact wave radius and clears unused rings next frame", () => {
+  const scene = new Scene();
+  const rings = new GroundRings(scene);
+  const ground = (x: number, z: number) => 2 + 0.13 * (x + 50000) - 0.09 * (z - 60000);
+  rings.begin(-50000, 60000);
+  rings.add(ground, -49999, 60002, 3.5, 0.25, "#9de8ff", 1);
+  rings.upload();
+  const { geometry } = rings.mesh;
+  const vertices = geometry.getAttribute("position");
+  const colors = geometry.getAttribute("color");
+  const used = new Set(geometry.index!.array.slice(0, geometry.drawRange.count));
+  let edge = 0;
+  expect(used.size).toBeGreaterThan(100);
+  for (const i of used) {
+    const x = vertices.getX(i),
+      z = vertices.getZ(i);
+    const distance = Math.hypot(x - 1, z - 2);
+    const lift = vertices.getY(i) - ground(x - 50000, z + 60000);
+    expect(lift).toBeGreaterThan(0);
+    expect(lift).toBeLessThan(0.08);
+    expect(distance).toBeLessThanOrEqual(3.50001);
+    if (distance > 3.49999 && colors.getW(i) > 0) edge++;
+    if (distance < 3.25001) expect(colors.getW(i)).toBe(0);
+  }
+  expect(edge).toBeGreaterThanOrEqual(64);
+  rings.begin(0, 0);
+  rings.upload();
+  expect(geometry.drawRange.count).toBe(0);
+  expect(rings.mesh.visible).toBe(false);
+  rings.dispose();
+  expect(scene.children).toHaveLength(0);
+});
+
 it("keeps the bind points rooted and tips flexible on both ground-cover masks", () => {
   for (const fern of [false, true]) {
     const plants = understory(fern);
@@ -244,6 +363,77 @@ it("keeps the bind points rooted and tips flexible on both ground-cover masks", 
     plants.dispose();
   }
 });
+it("starts the village and sky together and keeps the other assets when a model is missing", async () => {
+  const models = vi.spyOn(GLTFLoader.prototype, "loadAsync").mockRejectedValue(new Error("offline"));
+  const texture = turbulence(47, 8);
+  const skies = vi.spyOn(HDRLoader.prototype, "loadAsync").mockResolvedValue(texture);
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const assets = loadVistaAssets();
+    expect(models).toHaveBeenCalledTimes(3);
+    expect(skies).toHaveBeenCalledTimes(2);
+    await expect(assets.environment).resolves.toBe(texture);
+    await expect(assets.mountains).resolves.toBe(texture);
+    await expect(assets.gate).resolves.toBeUndefined();
+    expect(warning).toHaveBeenCalledWith(expect.stringMatching(/timber gates/));
+  } finally {
+    warning.mockRestore();
+    models.mockRestore();
+    skies.mockRestore();
+    texture.dispose();
+  }
+});
+
+it("submits the scene shaders together before the first draw and skips preparation on subsequent frames", () => {
+  const scene = new Scene();
+  const camera = new PerspectiveCamera();
+  const gl = {
+    info: { render: { frame: 0 } },
+    compile: vi.fn(),
+    render: vi.fn()
+  };
+  const renderer = gl as unknown as WebGLRenderer;
+  drawScene(renderer, scene, camera);
+  gl.info.render.frame++;
+  drawScene(renderer, scene, camera);
+  expect(gl.compile).toHaveBeenCalledExactlyOnceWith(scene, camera);
+  expect(gl.compile).toHaveBeenCalledBefore(gl.render);
+  expect(gl.render).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the same scene shader target across graphics changes and skips light scattering on Fast", () => {
+  const passes: (WebGLRenderTarget | null)[] = [];
+  let output: WebGLRenderTarget | null = null;
+  const renderer = {
+    info: { render: { frame: 1 } },
+    domElement: { width: 960, height: 540 },
+    getContext: () => ({ getInternalformatParameter: () => null }),
+    setRenderTarget: (target: WebGLRenderTarget | null) => {
+      output = target;
+    },
+    render: () => passes.push(output)
+  } as unknown as WebGLRenderer;
+  const noise = turbulence(6, 8);
+  const lighting = new Lighting(noise, new DirectionalLight(), [new PointLight(), new PointLight()], renderer);
+  const scene = new Scene();
+  const camera = new PerspectiveCamera();
+  try {
+    for (const detail of ["balanced", "fast", "high"] as const) {
+      lighting.draw(renderer, scene, camera, detail, 0, 0);
+    }
+    const [main, light] = passes;
+    expect(main).not.toBeNull();
+    expect(light).not.toBe(main);
+    expect(passes).toHaveLength(8);
+    expect(passes[3]).toBe(main);
+    expect(passes[5]).toBe(main);
+    for (const i of [2, 4, 7]) expect(passes[i]).toBeNull();
+  } finally {
+    lighting.dispose();
+    noise.dispose();
+  }
+});
+
 it("never leaves the primary renderer pointed at the mirror after an interrupted reflection", () => {
   const point = new Vector3(-172.5, 0.19, -77.5);
   const noise = turbulence(9, 16),
@@ -281,6 +471,29 @@ it("never leaves the primary renderer pointed at the mirror after an interrupted
   water.dispose();
   expect(scene.children).toHaveLength(0);
 });
+it("adapts to sustained slow frames, ignores an isolated stall and waits for headroom before recovering", () => {
+  const quality = new AdaptiveDetail();
+  const play = (fps: number, seconds: number) => {
+    for (let i = 0; i < fps * seconds; i++) quality.sample(1 / fps);
+  };
+  const original = quality.current;
+  play(30, 2);
+  quality.sample(1.5);
+  play(30, 3);
+  expect(quality.current).toBe(original);
+  play(16, 5);
+  expect(quality.current.detail).toBe("fast");
+  expect(quality.current.scale).toBeLessThan(1);
+  play(8, 15);
+  const lowest = quality.current;
+  expect(lowest.scale).toBeGreaterThanOrEqual(0.7);
+  play(60, 2);
+  play(30, 12);
+  expect(quality.current).toBe(lowest);
+  play(60, 50);
+  expect(quality.current).toMatchObject({ detail: "high", scale: 1 });
+});
+
 it("fits the colour and depth buffers on small screens and 4K monitors", () => {
   expect(renderRatio("balanced", 390, 844, 3)).toBe(1);
   expect(renderRatio("high", 1440, 900, 2)).toBe(1.25);

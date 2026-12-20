@@ -1,10 +1,11 @@
+import type { VistaAssets } from "./art";
 import { DRAINAGE_DEFAULTS } from "./drainage";
-import { warnOfStrike } from "./effects";
-import { DODGE_SECONDS, type Encounters, POWER_INFO, waveRadius } from "./encounters";
+import { type Encounters, POWER_INFO } from "./encounters";
 import { CHUNK, Expedition, Frontier, type Place } from "./frontier";
 import { journeyGoal, type RoadStop } from "./journey";
-import { drawOverlays } from "./overlays";
-import type { Detail } from "./patterns";
+import { drawCombat, drawOverlays } from "./overlays";
+import type { GraphicsSetting } from "./patterns";
+import { Footwork } from "./play-loop";
 import type { Shrine } from "./sanctuaries";
 import { FOOT_PIXELS, stride } from "./scale";
 import { SIMULATION_DEFAULTS, type WorldSimulation } from "./simulation";
@@ -432,11 +433,21 @@ export class Explorer {
   }
   readonly expedition: Expedition;
   private vista?: Vista;
-  setDetail(value: Detail) {
+  setDetail(value: GraphicsSetting) {
     this.vista?.setDetail(value);
+    this.previous = "";
+  }
+
+  get renderStatus() {
+    if (!this.in3D || !this.vista) return `${this.tileScale.toFixed(1)} px/tile`;
+    const { width, height, dataset } = this.vista.canvas;
+    return `${dataset.quality} · ${width}×${height}`;
   }
   private perspective = false;
   private steps = 0;
+  private readonly feet = new Footwork();
+  private dx = 0;
+  private dz = 0;
   heading = Math.PI;
 
   get in3D() {
@@ -449,10 +460,11 @@ export class Explorer {
     return this.in3D ? (this.vista?.direction ?? 0) : 0;
   }
 
-  setPerspective(enabled: boolean) {
+  setPerspective(enabled: boolean, assets?: VistaAssets) {
+    this.stop();
     if (enabled && !this.vista) {
       try {
-        this.vista = new Vista(this.expedition.field);
+        this.vista = new Vista(this.expedition.field, assets);
         this.canvas.before(this.vista.canvas);
       } catch (error) {
         console.warn("Using the overhead camera", error);
@@ -521,11 +533,13 @@ export class Explorer {
   }
 
   reset(): void {
+    this.stop();
     [this.x, this.z] = this.start;
     this.facing = 0;
   }
 
   restorePlayer(): void {
+    this.stop();
     const tile = this.simulation?.state.journey?.tile;
     if (tile !== undefined) {
       this.x = (tile % COLUMNS) + 0.5;
@@ -810,53 +824,33 @@ export class Explorer {
       height,
       scale
     );
-    if (this.encounters) {
-      for (const m of this.encounters.monsters) {
-        const dx = m.x - p.x,
-          dz = m.z - p.z;
-        if (!m.hp || Math.abs(dx) * scale > width / 2 + 22 || Math.abs(dz) * scale > height / 2 + 22) continue;
-        const x = width / 2 + dx * scale,
-          z = height / 2 + dz * scale;
-        const size = m.guardian ? 14 : 10;
-        ctx.fillStyle = m.windup ? "#fc794e" : "#391d28";
-        ctx.beginPath();
-        ctx.arc(x, z, size, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = POWER_INFO[m.powers[0]].color;
-        for (const s of [-1, 1]) ctx.fillRect(x + 4 * s - 1, z - 1, 3, 2);
-        ctx.fillStyle = "#44151d";
-        ctx.fillRect(x - 14, z - size - 7, 28, 4);
-        ctx.fillStyle = "#ed8254";
-        ctx.fillRect(x - 14, z - size - 7, (28 * m.hp) / m.maxHp, 4);
-        if (m.windup) warnOfStrike(ctx, width / 2, height / 2, dx, dz, 0, m.windup);
-      }
-      const cast = this.encounters.cast,
-        wave = this.encounters.wave;
-      if (cast || wave) {
-        ctx.strokeStyle = POWER_INFO[this.encounters.powers[0]].color;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        if (cast) {
-          ctx.moveTo(width / 2, height / 2);
-          ctx.lineTo(width / 2 + (cast.toX - p.x) * scale, height / 2 + (cast.toZ - p.z) * scale);
-        }
-        if (wave)
-          ctx.arc(
-            width / 2 + (wave.x - p.x) * scale,
-            height / 2 + (wave.z - p.z) * scale,
-            waveRadius(wave) * scale,
-            0,
-            Math.PI * 2
-          );
-        ctx.stroke();
-      }
-    }
-    ctx.drawImage(this.hero[1], width / 2 - 12, height / 2 - 24, 24, 32);
+    ctx.drawImage(this.hero[this.facing], width / 2 - 12, height / 2 - 24, 24, 32);
+    if (this.encounters && this.simulation)
+      drawCombat(
+        ctx,
+        this.simulation,
+        this.encounters,
+        width / 2 - p.x * scale,
+        height / 2 - p.z * scale,
+        scale,
+        this.weatherFrame,
+        p
+      );
   }
 
   combatPosition() {
     return this.expedition.location ?? this.position();
   }
+
+  footstep() {
+    if (!this.in3D) return;
+    const { x, z } = this.combatPosition();
+    const field = this.expedition.field;
+    const swimming = this.expedition.location && field.height(x, z) < 0;
+    const surface = swimming ? "water" : field.at(x, z).road ? "path" : "grass";
+    return { index: Math.floor(this.steps / Math.PI), surface } as const;
+  }
+
   // Campaign services only see the saved anchor, never an unbounded array index.
   position(): { x: number; z: number; biome: number } {
     return { x: this.x, z: this.z, biome: this.terrain.biomes[cellAt(this.x, this.z)] };
@@ -878,53 +872,66 @@ export class Explorer {
     return "";
   }
 
-  draw(dt: number, forwards: number, sideways: number, width: number, height: number, dodgeSeconds = 0): void {
-    this.weatherFrame += dt;
-    this.waterBlend = Math.min(1, this.waterBlend + dt / 1.4); // visual interpolation only (default)
-    const time = dt / Math.max(1, Math.hypot(forwards, sideways));
+  stop() {
+    this.feet.reset();
+    this.dx = this.dz = 0;
+  }
+
+  move(dt: number, forwards: number, sideways: number, following: boolean) {
+    if (this.god) {
+      const step = (dt * 255) / Math.max(1, Math.hypot(forwards, sideways));
+      this.pan(sideways * step, -forwards * step);
+      return;
+    }
     const trip = this.expedition;
     const oldX = trip.location?.x ?? this.x,
       oldZ = trip.location?.z ?? this.z;
-    if (this.god) {
-      this.pan(sideways * time * 255, -forwards * time * 255);
+    const speed = !this.in3D
+      ? Math.min(WALK_SPEED, 210 / this.scale)
+      : trip.location
+        ? trip.field.height(oldX, oldZ) < 0
+          ? 0.83
+          : 1.63
+        : 1.24;
+    const { x: dx, z: dz } = this.feet.step(dt, forwards, sideways, speed, following, this.encounters);
+    this.feedback = "";
+    if (!forwards && !sideways) this.heading = this.encounters?.aim ?? this.heading;
+    if (!dx && !dz) return;
+    if (this.encounters?.dodgeTime) this.heading = this.encounters.dodgeHeading;
+    else if (forwards || sideways) this.heading = Math.atan2(sideways, -forwards);
+    if (dz) this.facing = Number(dz < 0);
+    const x = oldX + dx,
+      z = oldZ + dz;
+    if (trip.location || !inside(x, z)) {
+      if (!trip.location) trip.start(this.position());
+      trip.move(dx, dz);
     } else {
-      const speed = !this.in3D
-        ? Math.min(WALK_SPEED, 210 / this.scale)
-        : trip.location
-          ? trip.field.height(oldX, oldZ) < 0
-            ? 0.83
-            : 1.63
-          : 1.24;
-      let step = speed * time;
-      if (dodgeSeconds && this.encounters) {
-        this.heading = this.encounters.dodgeHeading;
-        sideways = Math.sin(this.heading);
-        forwards = -Math.cos(this.heading);
-        step = (1.9 * dodgeSeconds) / DODGE_SECONDS;
-      } else if (forwards || sideways) this.heading = Math.atan2(sideways, -forwards);
-      const x = oldX + sideways * step,
-        z = oldZ - forwards * step;
-      if (trip.location || !inside(x, z)) {
-        if (!trip.location) trip.start(this.position());
-        trip.move(sideways * step, -forwards * step);
-      } else {
-        this.feedback = "";
-        const horizontal = sideways ? this.obstruction(x, this.z) : "";
-        const before = cellAt(this.x, this.z);
-        if (!horizontal) this.x = x;
-        else this.feedback = horizontal;
-        if (cellAt(this.x, this.z) !== before) this.walked.push(cellAt(this.x, this.z));
-        const vertical = forwards ? this.obstruction(this.x, z) : "";
-        const middle = cellAt(this.x, this.z);
-        if (!vertical) this.z = z;
-        else this.feedback = vertical;
-        if (cellAt(this.x, this.z) !== middle) this.walked.push(cellAt(this.x, this.z));
-      }
-      if (forwards) this.facing = Number(forwards > 0);
+      const horizontal = dx ? this.obstruction(x, this.z) : "";
+      const before = cellAt(this.x, this.z);
+      if (!horizontal) this.x = x;
+      else this.feedback = horizontal;
+      const middle = cellAt(this.x, this.z);
+      if (middle !== before) this.walked.push(middle);
+      const vertical = dz ? this.obstruction(this.x, z) : "";
+      if (!vertical) this.z = z;
+      else this.feedback = vertical;
+      if (cellAt(this.x, this.z) !== middle) this.walked.push(cellAt(this.x, this.z));
     }
+    const movedX = (trip.location?.x ?? this.x) - oldX,
+      movedZ = (trip.location?.z ?? this.z) - oldZ;
+    this.dx += movedX;
+    this.dz += movedZ;
+    this.steps += stride(Math.hypot(movedX, movedZ));
+  }
+
+  draw(dt: number, width: number, height: number, reduced: boolean, elapsed: number): void {
+    this.weatherFrame += dt;
+    this.waterBlend = Math.min(1, this.waterBlend + dt / 1.4);
+    const { dx, dz } = this;
+    const distance = Math.hypot(dx, dz);
+    this.dx = this.dz = 0;
+    const trip = this.expedition;
     const player = trip.location ?? this.position();
-    const distance = Math.hypot(player.x - oldX, player.z - oldZ);
-    this.steps += stride(distance);
     const camera = this.god ?? { x: player.x, z: player.z, scale: this.scale };
     const scale = camera.scale;
     const centerWeather =
@@ -943,7 +950,9 @@ export class Explorer {
       this.inspected,
       animFrame
     ].join(",");
-    if (!this.in3D && state === this.previous) return;
+    // A paused guide can keep the composited scene. Resizes and world
+    // changes still invalidate it, and a running 3D camera draws every frame.
+    if ((!this.in3D || elapsed === 0) && state === this.previous) return;
     this.previous = state;
 
     const dpr = Math.min(devicePixelRatio, 2);
@@ -970,9 +979,13 @@ export class Explorer {
             roaming: Boolean(trip.location),
             heading: this.heading,
             moving: distance > 0,
+            dx,
+            dz,
+            reduced,
             steps: this.steps,
             time: this.weatherFrame,
             dt,
+            elapsed,
             width,
             height,
             simulation: this.simulation,

@@ -1,6 +1,10 @@
 import type { Discipline, Encounters } from "./encounters";
 
-type Scene = Pick<Encounters, "cast" | "wave" | "burst" | "dodgeTime" | "hurtTime" | "shards" | "blessings">;
+type Scene = Pick<Encounters, "cast" | "wave" | "burst" | "dodgeTime" | "hurtTime" | "shards" | "blessings" | "impact">;
+interface Cues {
+  dodge: boolean;
+  step?: { index: number; surface: "path" | "water" | "grass" };
+}
 interface Weather {
   rain: number;
   temperature: number;
@@ -40,6 +44,9 @@ class Mix {
   private cast?: Scene["cast"];
   private wave?: Scene["wave"];
   private burst?: Scene["burst"];
+  private impact?: Scene["impact"];
+  private warning = false;
+  private step?: number;
   private dodge = 0;
   private hurt = 0;
   private shards = 0;
@@ -102,28 +109,38 @@ class Mix {
     this.voice(source, filter, level, seconds, 0);
   }
 
-  private ambience(weather: Weather, hour: number) {
+  private ambience(weather: Weather | undefined, hour: number) {
     const now = this.context.currentTime;
     if (now < this.nextWeather) return;
     this.nextWeather = now + 0.5;
     const day = hour % 24 >= 6 && hour % 24 < 18;
-    const wet = Math.sqrt(Math.min(1, Math.max(0, weather.rain) / 0.02));
+    const wet = Math.sqrt(Math.min(1, Math.max(0, weather?.rain ?? 0) / 0.02));
+    const temperature = weather?.temperature ?? 18;
     const gust = 0.024 * Math.sin(now * 0.63) + 0.018 * Math.cos(now * 0.91);
     this.wind.gain.setTargetAtTime((day ? 0.085 : 0.115) + gust + wet * 0.075, now, 0.65);
-    this.rain.gain.setTargetAtTime(weather.temperature < 0 ? 0 : wet * 0.105, now, 0.5);
-    if (now < this.nextBird || !day || weather.temperature < 3 || wet > 0.3) return;
+    this.rain.gain.setTargetAtTime(temperature < 0 ? 0 : wet * 0.105, now, 0.5);
+    if (now < this.nextBird || !day || temperature < 3 || wet > 0.3) return;
     this.nextBird = now + 15 + 6 * Math.sin(now * 0.55);
     const pitch = 1750 + 230 * Math.cos(now);
     this.tone(pitch, pitch * 1.34, 0.16, 0.015);
     this.tone(pitch * 1.23, pitch * 0.88, 0.21, 0.012, 0.18);
   }
 
-  private cues(scene: Scene) {
+  private cues(scene: Scene, cues: Cues) {
     const { cast, wave, burst, dodgeTime, hurtTime, blessings, shards } = scene;
+    if (cues.dodge && !this.warning) this.tone(784, 1047, 0.14, 0.1);
+    if (scene.impact && scene.impact !== this.impact) {
+      const { kind } = scene.impact;
+      if (kind === "dodge") {
+        this.tone(587, 880, 0.21, 0.08);
+        this.tone(1175, 1175, 0.41, 0.06, 0.06);
+      } else if (kind === "slash") this.tone(165, 65, 0.17, 0.17);
+      else if (kind === "bolt") this.tone(310, 145, 0.12, 0.08);
+      else if (kind === "slam" || kind === "fusion") this.tone(115, 48, 0.24, 0.2);
+    }
     if (cast && cast !== this.cast) {
       if (cast.kind === "slash") {
         this.rush(3100, 480, 0.24, 0.42);
-        if (cast.hit) this.tone(165, 65, 0.17, 0.17, 0.08);
       } else {
         const pitch = note[cast.powers[0]];
         this.tone(pitch, pitch * 2, 0.26, 0.095);
@@ -147,17 +164,29 @@ class Mix {
       this.tone(pitch * 1.5, pitch * 1.5, 1.45, 0.09, 0.16);
       this.tone(pitch * 2, pitch * 2, 1.6, 0.05, 0.32);
     }
+    const step = cues.step;
+    if (step && this.step !== undefined && step.index !== this.step && !dodgeTime && this.voices.size < 8) {
+      const pitch = 1 + 0.09 * Math.sin(step.index * 3.8);
+      if (step.surface === "water") this.rush(510 * pitch, 1850, 0.29, 0.17);
+      else if (step.surface === "path") {
+        this.rush(1350 * pitch, 290, 0.09, 0.16);
+        this.tone(120 * pitch, 72, 0.1, 0.055);
+      } else this.rush(780 * pitch, 240, 0.14, 0.15);
+    }
   }
 
-  update(scene: Scene, weather: Weather, hour: number) {
+  update(scene: Scene, weather: Weather | undefined, hour: number, cues: Cues) {
     if (!this.active) {
       this.active = true;
       this.master.gain.setTargetAtTime(0.48, this.context.currentTime, 0.035);
       void this.context.resume().catch(() => this.suspend());
     }
     this.ambience(weather, hour);
-    if (this.previous === scene) this.cues(scene);
+    if (this.previous === scene) this.cues(scene, cues);
     this.previous = scene;
+    this.impact = scene.impact;
+    this.warning = cues.dodge;
+    this.step = cues.step?.index;
     this.cast = scene.cast;
     this.wave = scene.wave;
     this.burst = scene.burst;
@@ -206,9 +235,9 @@ export class Soundscape {
     }
   }
 
-  update(scene: Scene, weather: Weather, hour: number, paused: boolean) {
+  update(scene: Scene, weather: Weather | undefined, hour: number, paused: boolean, cues: Cues = { dodge: false }) {
     if (paused) this.suspend();
-    else this.mix?.update(scene, weather, hour);
+    else this.mix?.update(scene, weather, hour, cues);
   }
 
   suspend() {
