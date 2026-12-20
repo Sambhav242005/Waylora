@@ -1,3 +1,5 @@
+import { FrontierHunt, habitat, NATIVE, SPECIES, type Species, wildBeast } from "./bestiary";
+import type { Expedition, Frontier } from "./frontier";
 import { type FusionBurst, fusionFor, fusionImpact } from "./fusion";
 import type { Shrine } from "./sanctuaries";
 import { COLUMNS, cellAt, inside, ROWS, type Terrain, variation } from "./terrain";
@@ -43,6 +45,8 @@ type Blocked = (tile: number) => boolean;
 export interface Monster extends Point {
   id: number;
   guardian?: Discipline;
+  species?: Species;
+  den?: Point;
   name: string;
   hp: number;
   maxHp: number;
@@ -79,7 +83,7 @@ export interface Wave extends Action {
 }
 
 export const CAST_SECONDS = 0.24;
-export const MELEE_RANGE = 2.4;
+export const MELEE_RANGE = 1.5;
 export const SWING_SECONDS = 0.28;
 export const HURT_SECONDS = 0.25;
 export const DODGE_SECONDS = 0.36;
@@ -180,30 +184,22 @@ function monster(id: number, powers: Discipline[], form: Form): Monster {
 function creature(land: Ground, id: number, options: Options, den?: number): Monster {
   const roll = (salt: number) => variation(id, salt, land.seed);
   const biome = land.biomes[id];
-  const native =
-    biome <= 2 ? "Machines" : biome <= 4 ? "Aura" : biome <= 8 ? "Summoning" : biome < 12 ? "Magic" : "Alchemy";
+  const native = habitat(biome);
   const primary = options.dominant && (den === 0 || roll(1) < 0.6) ? options.dominant : native;
   const powers: Discipline[] = [primary];
   if (den === 1 || (den === undefined && roll(2) < 0.55)) {
     const alternatives = DISCIPLINES.filter(power => power !== primary);
     powers.push(alternatives[Math.floor(roll(3) * alternatives.length)]);
   }
-  const head = powers.includes("Machines") ? "mask" : roll(4) < 0.5 ? "antlers" : "horns";
-  const mouth = powers.includes("Alchemy") ? "maw" : roll(5) < 0.5 ? "beak" : "fangs";
-  const hands = powers.includes("Aura") ? "gauntlets" : roll(6) < 0.5 ? "talons" : "claws";
-  const body = powers.includes("Magic") ? "mist" : roll(7) < 0.5 ? "shell" : "hide";
-  const title = { Magic: "Rime", Aura: "Sun", Alchemy: "Mire", Machines: "Brass", Summoning: "Gloam" };
-  const kind = { horns: "Ravager", mask: "Watcher", antlers: "Hart" };
-  const hybrid = { Magic: "Oracle", Aura: "Warden", Alchemy: "Leech", Machines: "Artificer", Summoning: "Binder" };
-  const maxHp = 48 + (body === "shell" ? 14 : 0) + (hands === "gauntlets" ? 8 : 0) + (powers.length - 1) * 12;
-  return monster(id, powers, {
-    name: `${title[primary]} ${powers[1] ? hybrid[powers[1]] : kind[head]}`,
-    head,
-    mouth,
-    hands,
-    body,
-    maxHp
-  });
+  const species =
+    den === 0
+      ? NATIVE[primary]
+      : den === 1
+        ? "wing"
+        : roll(4) < 0.42
+          ? NATIVE[native]
+          : SPECIES[Math.floor(roll(5) * SPECIES.length)];
+  return wildBeast(id, center(id), powers, species);
 }
 
 function accessible(land: Ground, from: number, to: number): boolean {
@@ -214,8 +210,8 @@ function accessible(land: Ground, from: number, to: number): boolean {
   );
 }
 
-function clear(land: Ground, from: Point, to: Point, blocked?: Blocked): boolean {
-  if (!inside(from.x, from.z) || !inside(to.x, to.z)) return false;
+function clear(land: Ground, from: Point, to: Point, blocked?: Blocked, field?: Frontier): boolean {
+  if (!field && (!inside(from.x, from.z) || !inside(to.x, to.z))) return false;
   // Walk cell boundaries so short strikes and glancing hits cannot skip walls.
   let x = Math.floor(from.x),
     z = Math.floor(from.z);
@@ -225,14 +221,20 @@ function clear(land: Ground, from: Point, to: Point, blocked?: Blocked): boolean
     dz = to.z - from.z;
   const stepX = Math.sign(dx),
     stepZ = Math.sign(dz);
-  const solid = (i: number) => land.buildings[i] || blocked?.(i);
+  const solid = (cx: number, cz: number) => {
+    if (inside(cx, cz)) {
+      const i = cellAt(cx, cz);
+      return land.buildings[i] || blocked?.(i);
+    }
+    const cell = field?.at(cx, cz);
+    return !cell || cell.fortress || cell.dwelling !== undefined;
+  };
   while (true) {
-    const tile = z * COLUMNS + x;
-    if (solid(tile)) return false;
+    if (solid(x, z)) return false;
     if (x === endX && z === endZ) return true;
     const nextX = x === endX ? Infinity : (x + Number(dx > 0) - from.x) / dx;
     const nextZ = z === endZ ? Infinity : (z + Number(dz > 0) - from.z) / dz;
-    if (nextX === nextZ && solid(tile + stepX) && solid(tile + stepZ * COLUMNS)) return false;
+    if (nextX === nextZ && solid(x + stepX, z) && solid(x, z + stepZ)) return false;
     if (nextX <= nextZ) x += stepX;
     if (nextZ <= nextX) z += stepZ;
   }
@@ -296,12 +298,44 @@ function dens(land: Ground, spawn: Point, options: Options) {
   return sites;
 }
 
-export function denTiles(land: Ground, spawn: Point, options: Options): Set<number> {
-  return new Set(dens(land, spawn, options).map(site => site.id));
+// Thin the old roster without moving the retained dens or shrine sites.
+function inhabited(land: Ground, site: { id: number; opening?: number }) {
+  return site.opening !== undefined || variation(site.id, 62, land.seed) < 0.46;
+}
+export function denTiles(land: Ground, spawn: Point, options: Options, reserveVacant = false): Set<number> {
+  return new Set(
+    dens(land, spawn, options)
+      .filter(site => reserveVacant || inhabited(land, site))
+      .map(site => site.id)
+  );
 }
 
 export class Encounters {
-  readonly monsters: Monster[];
+  private readonly campaign: Monster[];
+  private hunt?: FrontierHunt;
+  private wild = false;
+  private departure = 0;
+  get monsters() {
+    return this.wild && this.hunt ? this.hunt.monsters : this.campaign;
+  }
+  private get field() {
+    return this.wild ? this.hunt?.trip.field : undefined;
+  }
+  travel(trip: Expedition) {
+    const p = trip.location;
+    const wild = !!p && !inside(p.x, p.z);
+    if (this.wild !== wild || this.departure !== trip.departures) {
+      this.departure = trip.departures;
+      this.cast = this.wave = this.burst = this.echo = this.familiar = undefined;
+      this.waveHits.clear();
+      this.dodgeTime = 0;
+      this.wild = wild;
+    }
+    if (wild && p) {
+      this.hunt ??= new FrontierHunt(trip);
+      this.hunt.update(p);
+    }
+  }
   readonly shrines: readonly Shrine[];
   readonly blessings: Discipline[] = [];
   hp = 100;
@@ -336,16 +370,43 @@ export class Encounters {
     options: Options = {},
     saved?: unknown
   ) {
-    this.monsters = dens(land, spawn, options).map(site => creature(land, site.id, options, site.opening));
+    const sites = dens(land, spawn, options);
+    this.campaign = sites
+      .filter(site => inhabited(land, site))
+      .map(site => creature(land, site.id, options, site.opening));
     this.shrines = options.shrines ?? [];
     for (const { power, guardian } of this.shrines) {
       const { secondary, ...form } = WARDENS[power];
       const warden = monster(guardian, [power, secondary], form);
       warden.guardian = power;
+      warden.species = NATIVE[power];
       this.monsters.push(warden);
     }
-    this.key = [1, land.seed, cellAt(spawn.x, spawn.z), options.dominant, options.threat].join("/");
-    if (saved && typeof saved === "object") this.restore(saved as ReturnType<Encounters["snapshot"]>);
+    this.key = [2, land.seed, cellAt(spawn.x, spawn.z), options.dominant, options.threat].join("/");
+    if (saved && typeof saved === "object") {
+      const save = saved as ReturnType<Encounters["snapshot"]>;
+      // The previous version keyed wounds by den. Keep progression and remove
+      // only retired dens on import, clamping survivors to their new health.
+      if (save.key === `1${this.key.slice(1)}` && Array.isArray(save.wounds)) {
+        const legacy = new Set(sites.map(site => site.id));
+        const byId = new Map(this.campaign.map(m => [m.id, m]));
+        if (
+          !save.wounds.every(
+            pair =>
+              Array.isArray(pair) &&
+              Number.isInteger(pair[1]) &&
+              pair[1] >= 0 &&
+              (legacy.has(pair[0]) ? pair[1] <= 82 : pair[1] <= (byId.get(pair[0])?.maxHp ?? -1))
+          )
+        )
+          return;
+        this.restore({
+          ...save,
+          key: this.key,
+          wounds: save.wounds.filter(([id]) => byId.has(id)).map(([id, hp]) => [id, Math.min(hp, byId.get(id)!.maxHp)])
+        });
+      } else this.restore(save);
+    }
   }
 
   snapshot() {
@@ -356,7 +417,7 @@ export class Encounters {
       powers: [...this.powers],
       blessings: [...this.blessings],
       shards: this.shards,
-      wounds: this.monsters.filter(m => m.hp < m.maxHp).map(m => [m.id, m.hp])
+      wounds: this.campaign.filter(m => m.hp < m.maxHp).map(m => [m.id, m.hp])
     };
   }
 
@@ -409,7 +470,7 @@ export class Encounters {
     if (!this.shrines.some(s => s.tile === tile && s.power === power && s.guardian === guardian)) return false;
     if (this.blessings.includes(power)) return false;
     const altar = center(tile);
-    if (distance(player, altar) > CLAIM_RANGE || !clear(this.land, player, altar, blocked)) {
+    if (distance(player, altar) > CLAIM_RANGE || !clear(this.land, player, altar, blocked, this.field)) {
       this.message = `Move closer to ${shrine.name}.`;
       return false;
     }
@@ -443,7 +504,7 @@ export class Encounters {
       this.message = `${art.name} · ${this.charge}% · Land hits or dodge strikes to recharge.`;
       return false;
     }
-    const visible = (from: Point, to: Point) => clear(this.land, from, to, blocked);
+    const visible = (from: Point, to: Point) => clear(this.land, from, to, blocked, this.field);
     if (!visible(player, player)) {
       this.message = "Move to safe ground first.";
       return false;
@@ -531,7 +592,7 @@ export class Encounters {
     for (const monster of this.monsters) {
       if (!monster.hp || Math.abs(player.x - monster.x) > best || Math.abs(player.z - monster.z) > best) continue;
       const d = distance(player, monster);
-      if (d <= best && clear(this.land, player, monster, blocked)) {
+      if (d <= best && clear(this.land, player, monster, blocked, this.field)) {
         best = d;
         target = monster;
       }
@@ -578,7 +639,7 @@ export class Encounters {
         if (!foe.hp || foe === target) continue;
         const d = distance(foe, player);
         if (d > MELEE_RANGE || (foe.x - x) * dx + (foe.z - z) * dz < SLASH_COSINE * d) continue;
-        if (clear(this.land, player, foe, blocked)) this.hit(foe, base);
+        if (clear(this.land, player, foe, blocked, this.field)) this.hit(foe, base);
       }
     }
     this.hit(target, base + (melee ? 8 : 0));
@@ -592,7 +653,7 @@ export class Encounters {
       this.wave ||
       this.burst ||
       this.dodgeTime ||
-      blocked?.(cellAt(player.x, player.z))
+      (inside(player.x, player.z) && blocked?.(cellAt(player.x, player.z)))
     )
       return false;
     const { x, z } = player;
@@ -614,7 +675,13 @@ export class Encounters {
     const radius = waveRadius(wave);
     if (!radius) return;
     for (const m of this.monsters) {
-      if (!m.hp || this.waveHits.has(m) || distance(m, wave) > radius || !clear(this.land, wave, m, blocked)) continue;
+      if (
+        !m.hp ||
+        this.waveHits.has(m) ||
+        distance(m, wave) > radius ||
+        !clear(this.land, wave, m, blocked, this.field)
+      )
+        continue;
       this.waveHits.add(m);
       if (!wave.charged) {
         this.charge = Math.min(100, this.charge + 30);
@@ -639,6 +706,7 @@ export class Encounters {
     const factor = affinity(powers, m.powers);
     const damage = Math.min(m.hp, Math.round(base * factor * (m.ward ? 0.5 : 1)));
     m.hp -= damage;
+    if (m.den) this.hunt?.record(m);
     m.hit = 0.16;
     if (m.mode === "patrol") m.mode = "chase";
     if (powers.includes("Alchemy")) this.hp = Math.min(100, this.hp + Math.ceil(damage / 3));
@@ -697,7 +765,7 @@ export class Encounters {
     if (this.wave) this.advanceWave(this.wave, dt, blocked);
     if (this.cast) this.cast.time = countdown(this.cast.time, dt);
     if (this.cast && !this.cast.time) {
-      if (this.echo?.hp && distance(player, this.echo) < 11 && clear(this.land, player, this.echo, blocked))
+      if (this.echo?.hp && distance(player, this.echo) < 11 && clear(this.land, player, this.echo, blocked, this.field))
         this.hit(this.echo, 9, this.cast.powers);
       this.echo = this.cast = undefined;
     }
@@ -716,15 +784,15 @@ export class Encounters {
       m.ward = countdown(m.ward, dt);
       m.recovery = countdown(m.recovery, dt);
       if (m.mode === "stunned" && m.recovery) continue;
-      const home = center(m.id);
+      const home = m.den ?? center(m.id);
       const d = distance(m, player);
-      const reach = m.powers.includes("Magic") ? 4.5 : m.mouth === "maw" ? 2.3 : 1.6;
+      const reach = m.powers.includes("Magic") ? 4.5 : m.guardian ? 1.46 : m.mouth === "maw" ? 1.18 : 1.03;
       const tracking = m.mode === "chase" || m.mode === "strike";
       const awareness = m.guardian ? 8 : m.head === "antlers" ? 6 : 5;
       if (
         (tracking ? d <= 12 : !safe && d < awareness) &&
         distance(home, player) <= (m.guardian ? 11 : 15) &&
-        clear(this.land, m, player, blocked)
+        clear(this.land, m, player, blocked, this.field)
       ) {
         if (m.windup) {
           // A strike can land before the roll expires even when both end in this tick.
@@ -747,7 +815,10 @@ export class Encounters {
             (m.guardian ? 17 : 12) + (m.head === "horns" ? 3 : 0) + (m.powers.includes("Summoning") ? 5 : 0);
           const protection = this.blessings.includes("Aura") ? 0.8 : 1;
           const damage = Math.round(strength * affinity(m.powers, this.powers) * protection);
-          if (m.powers.includes("Alchemy") && !this.grace) m.hp = Math.min(m.maxHp, m.hp + Math.ceil(damage / 3));
+          if (m.powers.includes("Alchemy") && !this.grace) {
+            m.hp = Math.min(m.maxHp, m.hp + Math.ceil(damage / 3));
+            if (m.den) this.hunt?.record(m);
+          }
           if (m.powers.includes("Aura")) m.ward = 1.2;
           this.hurt(damage, m.name);
         } else if (d <= reach && !m.recovery) {
@@ -771,6 +842,17 @@ export class Encounters {
   private move(m: Monster, to: Point, step: number, blocked?: Blocked): void {
     const fraction = step / Math.max(step, distance(m, to));
     const canEnter = (x: number, z: number) => {
+      if (this.field) {
+        const cell = this.field.at(x, z);
+        return (
+          !inside(x, z) &&
+          !cell.water &&
+          !cell.fortress &&
+          (!cell.village || !this.field.houseAt(x, z)) &&
+          !cell.tree &&
+          Math.abs(cell.height - this.field.at(m.x, m.z).height) < 1.2
+        );
+      }
       const tile = cellAt(x, z);
       return inside(x, z) && accessible(this.land, cellAt(m.x, m.z), tile) && !blocked?.(tile);
     };

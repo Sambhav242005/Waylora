@@ -1,9 +1,9 @@
 import {
-  BoxGeometry,
-  CanvasTexture,
+  ACESFilmicToneMapping,
   Color,
   DirectionalLight,
   DynamicDrawUsage,
+  EquirectangularReflectionMapping,
   Fog,
   HemisphereLight,
   InstancedMesh,
@@ -11,40 +11,76 @@ import {
   MeshLambertMaterial,
   PCFShadowMap,
   PerspectiveCamera,
+  PointLight,
   Scene,
-  SRGBColorSpace,
+  SphereGeometry,
+  type Texture,
   Vector3,
   WebGLRenderer
 } from "three";
+import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
+import { Architecture } from "./architecture";
+import { Beasts, crests } from "./beasts";
 import { attackEffects, warnOfStrike } from "./effects";
 import { DODGE_SECONDS, type Encounters, HURT_SECONDS, type Monster, POWER_INFO, SWING_SECONDS } from "./encounters";
-import { type Block, creature, type TravellerAction, traveller } from "./figures";
+import type { Block, TravellerAction } from "./figures";
+import type { Frontier } from "./frontier";
 import { fusionEffects } from "./fusion-art";
+import { Inhabitants } from "./inhabitants";
 import type { RoadStop } from "./journey";
+import { Knight } from "./knight";
+import { art, Landscape, Materials } from "./landscape";
+import { Lighting } from "./lighting";
+import { Particles } from "./particles";
+import { type Detail, defaultDetail, renderRatio } from "./patterns";
 import type { Shrine } from "./sanctuaries";
-import { BEAST_SCALE, cameraRig, FOOT_DISTANCE, face, stride, TRAVELLER_SCALE } from "./scale";
-import { frontage, house, monument, tree } from "./scenery";
+import { BEAST_SCALE, cameraRig, clearSlope, FOLLOW_DISTANCE, face, stride, TRAVELLER_SCALE } from "./scale";
+import { frontage } from "./scenery";
 import { shrineModel, WARDEN_SCALE, wardenCrown } from "./shrine-art";
 import { shrineState } from "./shrine-hunt";
 import type { WorldSimulation } from "./simulation";
-import { COLUMNS, cellAt, inside, landColor, ROWS, type Terrain, variation } from "./terrain";
+import { Skyline } from "./skyline";
+import { COLUMNS, cellAt, inside, type Terrain, variation } from "./terrain";
+import { Woodland } from "./wildlife";
 
 const turn = Math.PI / 2;
 const matrix = new Matrix4();
 const tone = new Color();
 const point = new Vector3();
-const radius = 42;
 
-function crownHeight(monster: Monster) {
-  const head = monster.head === "antlers" ? 1.65 : monster.head === "horns" ? 1.52 : 1.34;
-  return head + (monster.body === "mist" ? 0.23 : 0);
+const east = new Vector3(),
+  north = new Vector3();
+
+// Snap in the shadow camera's own basis. A slow walk then moves the
+// filtered shadow pattern by whole texels instead of shimmering on edges.
+function aimSun(sun: DirectionalLight, px: number, y: number, pz: number, cycle: number, storm: boolean) {
+  const rise = Math.sin(cycle),
+    high = Math.max(0, -Math.cos(cycle));
+  const low = rise * rise;
+  const axis = sun.position.set(-16 * rise - 6 * (1 - low), 6.9 + high * 18 + (1 - low) * 5, 8 - 18 * low).normalize();
+  east.set(axis.z, 0, -axis.x).normalize();
+  north.crossVectors(axis, east);
+  const target = sun.target.position.set(px, y, pz);
+  const texel = (sun.shadow.camera.right - sun.shadow.camera.left) / sun.shadow.mapSize.x;
+  for (const basis of [east, north]) {
+    const p = target.dot(basis);
+    target.addScaledVector(basis, Math.round(p / texel) * texel - p);
+  }
+  axis.multiplyScalar(29).add(target);
+  sun.shadow.radius = storm ? 3.8 : 1.57 + low * 1.17;
 }
 
-class Blocks {
+function crownHeight(monster: Monster) {
+  return crests[monster.species ?? "hound"] + 0.065;
+}
+
+class Details {
+  originX = 0;
+  originZ = 0;
   private used = 0;
-  readonly mesh: InstancedMesh<BoxGeometry, MeshLambertMaterial>;
+  readonly mesh: InstancedMesh<SphereGeometry, MeshLambertMaterial>;
   constructor(scene: Scene, limit: number, cast: boolean) {
-    this.mesh = new InstancedMesh(new BoxGeometry(), new MeshLambertMaterial(), limit);
+    this.mesh = new InstancedMesh(new SphereGeometry(0.5, 8, 6), new MeshLambertMaterial(), limit);
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = cast;
     this.mesh.receiveShadow = true;
@@ -66,6 +102,8 @@ class Blocks {
     roll = 0
   ) {
     if (this.used >= this.mesh.instanceMatrix.count) return;
+    x -= this.originX;
+    z -= this.originZ;
     const c = Math.cos(angle),
       s = Math.sin(angle);
     if (pitch || roll) {
@@ -93,6 +131,7 @@ class Blocks {
         1
       );
     } else matrix.set(w * c, 0, d * s, x, 0, h, 0, y, -w * s, 0, d * c, z, 0, 0, 0, 1);
+
     this.mesh.setMatrixAt(this.used, matrix);
     this.mesh.setColorAt(this.used++, tone.set(color).multiplyScalar(shade));
   }
@@ -137,6 +176,7 @@ class Blocks {
 }
 
 export interface SceneFrame {
+  roaming: boolean;
   x: number;
   z: number;
   heading: number;
@@ -159,27 +199,38 @@ export class Vista {
   readonly canvas = document.createElement("canvas");
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
-  private readonly camera = new PerspectiveCamera(54, 1, 0.09, 65);
+  private readonly camera = new PerspectiveCamera(56, 1, 0.019, 300);
   private readonly sky = new HemisphereLight("#ffeed9", "#b4c3e6", 2);
   private readonly sun = new DirectionalLight("#ffe0a5", 2);
   private readonly fog = new Fog("#dcdfcd", 15, 38);
-  private readonly ground = new Blocks(this.scene, 10000, false);
-  private readonly scenery = new Blocks(this.scene, 26000, true);
-  private readonly neighbourhood = new Blocks(this.scene, 20000, true);
-  private readonly actors = new Blocks(this.scene, 9000, true);
-  private readonly faded = new Blocks(this.scene, 3600, false);
-  private readonly backdrop = new CanvasTexture(document.createElement("canvas"));
-  private lastSky = "";
-  private readonly ripples: number[] = [];
+  private readonly clock = { value: 0 };
+  private readonly torches = [-1, 1].map(() => new PointLight("#ff922f", 0, 2.65, 1.55));
+  private readonly terrain: Terrain;
+  private readonly maps: Materials;
+  private detail = defaultDetail();
+  private readonly land: Landscape;
+  private readonly knight = new Knight(this.scene);
+  private readonly beasts: Beasts;
+  private readonly inhabitants = new Inhabitants(this.scene);
+  private readonly buildings: Architecture;
+  private readonly skyline: Skyline;
+  private readonly lighting?: Lighting;
+  private readonly particles: Particles;
+  private readonly woodland: Woodland;
+  private readonly actors = new Details(this.scene, 9000, true);
+  private readonly faded = new Details(this.scene, 3600, false);
+  private env?: Texture;
+  private disposed = false;
   private readonly levels: Float32Array;
-  private readonly closeProps: number[] = [];
+
   private readonly roofs = new Map<number, number>();
   private readonly cutaways = new Set<number>();
-  private lastX = -200;
-  private lastZ = -200;
-  private lastHour = -1;
   private altitude?: number;
+  private lift = 0;
   private bearing = 0;
+  get cameraBearing() {
+    return this.bearing / turn;
+  }
   private walk = 0;
   private facing = Math.PI;
   private lastSteps = 0;
@@ -187,124 +238,129 @@ export class Vista {
     Monster,
     { x: number; z: number; step: number; angle: number; moving: number; hp: number; damage: number; impact: number }
   >();
-  private distance = FOOT_DISTANCE;
-  private targetDistance = FOOT_DISTANCE;
+  private distance = FOLLOW_DISTANCE;
+  private targetDistance = FOLLOW_DISTANCE;
   direction = 0;
+  private pitch = 0;
+  private targetPitch = 0;
+  look(dx: number, dy: number) {
+    this.direction -= dx * 3.2;
+    this.targetPitch = Math.max(-0.32, Math.min(1.05, this.targetPitch + dy * 1.82));
+  }
+  resetView(pitch = 0) {
+    this.targetPitch = this.pitch = pitch;
+    this.direction = 4 * Math.round(this.direction / 4);
+    this.bearing = this.direction * turn;
+    this.targetDistance = this.distance = FOLLOW_DISTANCE;
+    this.altitude = undefined;
+    this.lift = 0;
+  }
 
-  constructor(
-    private readonly terrain: Terrain,
-    private readonly trees: Uint8Array
-  ) {
+  setDetail(value: Detail) {
+    this.detail = value;
+    const size = value === "high" ? 2048 : value === "balanced" ? 1536 : 1024;
+    this.sun.shadow.mapSize.set(size, size);
+    this.sun.shadow.normalBias = 14 / size;
+  }
+  constructor(private readonly field: Frontier) {
+    const terrain = field.terrain;
+    this.terrain = terrain;
+    this.maps = new Materials(terrain.seed);
+    this.beasts = new Beasts(this.scene, field);
     this.canvas.className = "vista";
     this.canvas.setAttribute("aria-hidden", "true");
-    this.renderer = new WebGLRenderer({ canvas: this.canvas, antialias: false, alpha: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+    this.renderer = new WebGLRenderer({
+      canvas: this.canvas,
+      antialias: true,
+      alpha: true,
+      powerPreference: "high-performance"
+    });
+    this.setDetail(this.detail);
+    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.03;
+    if (this.renderer.extensions.has("EXT_color_buffer_float"))
+      this.lighting = new Lighting(this.maps.noise, this.sun, this.torches, this.renderer);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     this.sun.castShadow = true;
-    Object.assign(this.sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, near: 1, far: 62 });
-    this.sun.shadow.mapSize.set(1024, 1024);
-    this.sun.shadow.bias = -0.00036;
-    this.sun.shadow.normalBias = 0.024;
-    this.scene.add(this.sun, this.sun.target, this.sky);
+    Object.assign(this.sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, near: 1, far: 62 });
+    this.sun.shadow.camera.updateProjectionMatrix();
+    this.sun.shadow.bias = -0.00011;
+    this.sun.shadow.radius = 1.85;
+    this.scene.add(this.sun, this.sun.target, this.sky, ...this.torches);
     this.scene.fog = this.fog;
-    this.backdrop.colorSpace = SRGBColorSpace;
-    this.scene.background = this.backdrop;
+    this.scene.background = this.fog.color;
+    this.skyline = new Skyline(this.scene, terrain.seed, this.maps.noise, this.clock);
+    this.land = new Landscape(this.scene, field, this.maps, this.clock, this.fog.color);
+    this.particles = new Particles(this.scene, terrain.seed, this.maps.noise, this.clock);
+    this.woodland = new Woodland(this.scene, field, this.maps, this.clock);
+    this.buildings = new Architecture(this.scene, field, this.maps, this.clock);
+    new HDRLoader().load(
+      `${art}twilight.hdr`,
+      env => {
+        if (this.disposed) {
+          env.dispose();
+          return;
+        }
+        env.mapping = EquirectangularReflectionMapping;
+        this.env = env;
+        this.scene.environment = env;
+
+        this.scene.environmentRotation.y = 1.3;
+      },
+      undefined,
+      () => console.warn("Using the ambient sky.")
+    );
     Object.assign(this.faded.mesh.material, { transparent: true, opacity: 0.055, depthWrite: false });
     this.levels = terrain.ground.map((h, i) =>
       terrain.water[i] === 1
-        ? -0.17
-        : Math.round((h - 20) * 1.55) * 0.2 - (terrain.water[i] === 2 && !terrain.roads[i] ? 0.14 : 0)
+        ? 0
+        : Math.max(0.055, (h - 20) * 0.235) - (terrain.water[i] === 2 && !terrain.roads[i] ? 0.12 : 0)
     );
   }
 
   dispose() {
-    this.ground.dispose();
-    this.scenery.dispose();
-    this.neighbourhood.dispose();
+    this.disposed = true;
+    this.lighting?.dispose();
+    this.skyline.dispose();
+    this.land.dispose();
+    this.buildings.dispose();
+    this.particles.dispose();
+    this.woodland.dispose();
+    this.knight.dispose();
+    this.inhabitants.dispose();
+    this.beasts.dispose();
+    this.env?.dispose();
+    this.maps.dispose();
     this.actors.dispose();
     this.faded.dispose();
-    this.backdrop.dispose();
+
     this.sun.shadow.dispose();
     this.renderer.dispose();
     this.canvas.remove();
   }
 
   rotate(side: number) {
-    this.direction += side;
+    this.direction = Math.round(this.direction) + side;
+    this.targetPitch = 0;
   }
   zoom(step: number) {
-    this.targetDistance = Math.min(23, Math.max(2.6, this.targetDistance * 1.21 ** -step));
+    this.targetDistance = Math.min(23, Math.max(0.98, this.targetDistance * 1.21 ** -step));
   }
 
-  private paintSky(hour: number, aspect: number, storm: boolean) {
-    const key = [hour, aspect, storm].join("/");
-    if (this.lastSky === key) return;
-    this.lastSky = key;
-    const sky = this.backdrop.image as HTMLCanvasElement;
-    // Keep the GPU texture allocation fixed when the window changes shape.
-    sky.height = 320;
-    sky.width = 720;
-    const skyWidth = Math.max(1, Math.round(aspect * sky.height));
-    const ctx = sky.getContext("2d")!;
-    ctx.scale(sky.width / skyWidth, 1);
-    const h = hour % 24;
-    const night = h < 6 || h > 18;
-    const twilight = (h >= 5 && h <= 8) || (h >= 16 && h <= 19);
-    const skyColor = storm ? "#405462" : night ? "#192742" : twilight ? "#725b79" : "#579cc3";
-    const gradient = ctx.createLinearGradient(0, 0, 0, 68);
-    gradient.addColorStop(0, skyColor);
-    gradient.addColorStop(0.58, twilight && !storm ? "#f6ab77" : night ? "#566080" : "#afd9e8");
-    gradient.addColorStop(1, this.fog.color.getStyle());
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, skyWidth, sky.height);
-    if (!storm) {
-      if (night) {
-        for (let j = 0; j < 130; j++) {
-          ctx.fillStyle = j % 3 === 0 ? "#ffecc2d0" : "#ffffff80";
-          ctx.fillRect(Math.floor(variation(j, 8, 17) * skyWidth), Math.floor(variation(j, 9, 64) * 48), 1, 1);
-        }
-      }
-      const cx = Math.floor(skyWidth * (0.69 + 0.09 * Math.sin((hour * Math.PI) / 12)));
-      const cy = twilight ? 33 : 26;
-      const glow = ctx.createRadialGradient(cx, cy, 8, cx, cy, 44);
-      glow.addColorStop(0, night ? "#b8e3ff66" : "#ffdc82bb");
-      glow.addColorStop(1, "#fff5b400");
-      ctx.fillStyle = glow;
-      ctx.fillRect(cx - 45, cy - 45, 90, 90);
-      ctx.fillStyle = night ? "#ffedca" : "#fff3be";
-      for (let i = -9; i <= 9; i++) {
-        const half = Math.round(Math.sqrt(91 - i * i));
-        ctx.fillRect(cx - half, cy + i, 2 * half, 1);
-      }
-      if (night) {
-        ctx.fillStyle = "#e3d8b7";
-        ctx.fillRect(cx - 6, cy - 4, 4, 3);
-        ctx.fillRect(cx - 4, cy + 3, 3, 2);
-      }
-    }
-    for (let j = 0; j < 12; j++) {
-      const dx = Math.floor(variation(j, 19, this.terrain.seed) * skyWidth);
-      const dy = Math.floor(variation(j, 27, this.terrain.seed) * 41 + 9);
-      ctx.fillStyle = storm ? "#798490aa" : night ? "#9ba3bc39" : "#fff2d47a";
-      ctx.fillRect(dx - 24, dy, 49, 2);
-      ctx.fillRect(dx - 16, dy - 3, 29, 3);
-      ctx.fillRect(dx - 9, dy - 6, 14, 3);
-    }
-    this.backdrop.needsUpdate = true;
-  }
-
-  private prop(batch: Blocks, i: number, frame?: SceneFrame) {
-    const time = frame?.time;
+  private resident(i: number, frame: SceneFrame) {
+    const time = frame.time;
     const { buildings, seed, residents, roads } = this.terrain;
     const x = (i % COLUMNS) + 0.5,
       z = Math.floor(i / COLUMNS) + 0.5;
     const n = variation(i, 8, seed);
     const y = this.levels[i];
-    if (buildings[i]) {
-      house(batch.at(x, y, z, frontage(i, roads, COLUMNS, n)), n, buildings[i] === 2, time);
-    } else if (this.trees[i]) tree(batch.at(x, y, z), this.trees[i], n, time);
-    else if (residents[i]) {
+    if (
+      residents[i] &&
+      ![frame.simulation.realm?.castle, frame.simulation.realm?.vault].some(
+        site => site && Math.hypot((site.tile % COLUMNS) + 0.5 - x, Math.floor(site.tile / COLUMNS) + 0.5 - z) < 2.3
+      )
+    ) {
       const faceRoad = frontage(i, roads, COLUMNS, n);
       const dx = Math.round(Math.sin(faceRoad)),
         dz = Math.round(Math.cos(faceRoad));
@@ -334,130 +390,22 @@ export class Vista {
       const angle = faceRoad + (span ? (1 - Math.tanh(6 * Math.cos(phase))) * turn : 0.35 * Math.sin(phase));
       const coat = ["#93543c", "#365274", "#486c66", "#543b63", "#735436"][residents[i] - 1];
       const trim = ["#eed17d", "#bb5a44", "#76ba9f", "#d78f3e", "#b3a4cd"][residents[i] - 1];
-      traveller(batch.at(px, y, pz, angle, TRAVELLER_SCALE * (0.85 + 0.13 * n)), stride(offset), coat, trim, {
-        time: (time ?? 0) + 6 * n,
-        moving,
-        variant: n
-      });
+      this.inhabitants.villager(
+        px,
+        this.field.height(px, pz),
+        pz,
+        angle,
+        TRAVELLER_SCALE * (0.87 + 0.13 * n),
+        coat,
+        trim,
+        stride(offset),
+        moving
+      );
     }
-  }
-
-  private rebuild({ x, z, simulation }: SceneFrame) {
-    const { terrain, ground, scenery } = this;
-    const cx = Math.floor(x),
-      cz = Math.floor(z);
-    this.lastX = cx;
-    this.lastZ = cz;
-    this.lastHour = simulation.state.hour;
-    this.closeProps.length = 0;
-    this.ripples.length = 0;
-    const landmarks = simulation.realm ? [simulation.realm.castle.tile, simulation.realm.vault.tile] : [];
-    ground.box(cx, -0.8, cz, 110, 1.2, 110, "#397789");
-    for (let r = Math.max(0, cz - radius); r < Math.min(ROWS, cz + radius); r++) {
-      for (let c = Math.max(0, cx - radius); c < Math.min(COLUMNS, cx + radius); c++) {
-        const i = cellAt(c, r),
-          h = this.levels[i],
-          n = variation(c, r, terrain.seed);
-        const road = terrain.roads[i],
-          water = terrain.water[i];
-        const wet = simulation.floodDepth(i) > 0.02,
-          snow = simulation.state.snow[i] > 0.004;
-        const river = water === 2 && !road && simulation.state.surface[i] >= 0.005;
-        const color = snow
-          ? "#dee9e9"
-          : simulation.flooded(i) && road
-            ? "#b67556"
-            : water === 1
-              ? "#368596"
-              : river || wet
-                ? "#529ea6"
-                : road
-                  ? "#c5a478"
-                  : h > 12
-                    ? "#929986"
-                    : landColor(terrain, i);
-        const floor = Math.min(
-          h - 0.12,
-          this.levels[i - 1] ?? h,
-          this.levels[i + 1] ?? h,
-          this.levels[i - COLUMNS] ?? h,
-          this.levels[i + COLUMNS] ?? h
-        );
-        const depth = h - floor;
-        ground.box(c + 0.5, h - depth / 2, r + 0.5, 1, depth, 1, color, 0, 0.85 + 0.25 * n);
-        if ((water || wet || snow) && !terrain.buildings[i] && !this.trees[i]) {
-          if (water === 2 && road && !wet) {
-            for (let k = 0; k < 4; k++)
-              scenery.box(c + 0.5, h + 0.043, r + 0.125 + 0.25 * k, 1, 0.084, 0.231, "#92603e");
-          } else if (!snow && (river || wet || water === 1) && n < 0.185) this.ripples.push(i);
-          continue;
-        }
-        // Keep the foundations free of props and trees poking through the gate.
-        if (
-          landmarks.some(
-            t => Math.abs(c - (t % COLUMNS)) <= 2 && r < Math.floor(t / COLUMNS) && r >= Math.floor(t / COLUMNS) - 3
-          )
-        )
-          continue;
-        if (terrain.buildings[i] || this.trees[i] || terrain.residents[i]) {
-          if (Math.abs(c - cx) < 16 && Math.abs(r - cz) < 16) this.closeProps.push(i);
-          else this.prop(scenery, i);
-        } else if (terrain.fields[i]) {
-          for (const k of [0.18, 0.5, 0.82]) {
-            const row = terrain.fields[i] === 1;
-            scenery.box(
-              c + (row ? k : 0.5),
-              h + 0.058,
-              r + (row ? 0.5 : k),
-              row ? 0.136 : 0.944,
-              0.125,
-              row ? 0.944 : 0.136,
-              n > 0.5 ? "#e8c25c" : "#c7a046"
-            );
-          }
-        } else if (road) {
-          const settled =
-            terrain.buildings[i - 1] ||
-            terrain.buildings[i + 1] ||
-            terrain.buildings[i - COLUMNS] ||
-            terrain.buildings[i + COLUMNS];
-          if (settled) {
-            for (let p = 0; p < 3; p++) {
-              const chip = variation(i, p + 122, terrain.seed);
-              scenery.box(
-                c + 0.19 + p * 0.31,
-                h + 0.005,
-                r + 0.17 + 0.65 * chip,
-                0.16 + 0.1 * chip,
-                0.012,
-                0.1 + 0.09 * chip,
-                chip > 0.5 ? "#d8ba8d" : "#ab8c69",
-                (chip - 0.5) * 0.58
-              );
-            }
-          } else if (n < 0.58) scenery.box(c + 0.25 + n, h + 0.009, r + 0.6, 0.24, 0.018, 0.13, "#997959");
-        } else if (!terrain.beaches[i] && n < 0.32) {
-          const rock = n < 0.052 || terrain.biomes[i] < 3 || h > 12;
-          scenery.box(
-            c + 0.35 + n,
-            h + 0.057,
-            r + 0.34,
-            rock ? 0.314 : 0.09,
-            0.12,
-            rock ? 0.231 : 0.078,
-            rock ? "#929181" : "#91a549"
-          );
-          if (!rock)
-            scenery.box(c + 0.46 + n, h + 0.091, r + 0.375, 0.088, 0.184, 0.078, n < 0.086 ? "#ffd27c" : "#5b803c");
-        }
-      }
-    }
-    ground.upload();
-    scenery.upload();
   }
 
   private landscape(frame: SceneFrame) {
-    const { x, z, simulation: world, route, time, quest, encounters, trackedShrine } = frame;
+    const { x, z, simulation: world, route, time, encounters, trackedShrine } = frame;
     const { actors, levels } = this;
     const sx = Math.sin(this.bearing),
       sz = Math.cos(this.bearing);
@@ -467,57 +415,61 @@ export class Vista {
         ahead > 0.17 && ahead < Math.min(this.distance + 1.4, height * 2.07) && Math.abs(dx * sz - dz * sx) < width
       );
     };
-    for (const i of this.ripples) {
-      const c = i % COLUMNS,
-        r = Math.floor(i / COLUMNS);
-      if (Math.abs(c - x) > 22 || Math.abs(r - z) > 22) continue;
-      const phase = (time * 0.42 + variation(i, 9, 39)) % 1;
-      actors.box(
-        c + 0.15 + 0.68 * phase,
-        levels[i] + 0.012,
-        r + 0.5,
-        0.033 + 0.326 * Math.sin(phase * Math.PI),
-        0.018,
-        0.044,
-        "#9ccdc8"
-      );
-    }
     this.roofs.clear();
     this.cutaways.clear();
-    for (const i of this.closeProps) {
-      const dx = (i % COLUMNS) + 0.5 - x,
-        dz = Math.floor(i / COLUMNS) + 0.5 - z;
-      const wood = this.trees[i];
-      const d = Math.hypot(dx, dz);
-      const resident = this.terrain.residents[i] && !wood && !this.terrain.buildings[i];
-      if (resident && world.blocked(i)) continue;
-      const ahead = dx * sx + dz * sz,
-        side = Math.abs(dx * sz - dz * sx);
-      if (ahead > this.distance + 2.5 || side > (this.distance - ahead + 3) * this.camera.aspect * 0.68 + 2) continue;
-      const propHeight = levels[i] - levels[cellAt(x, z)] + (wood ? 2.45 : resident ? 0.65 : 2.8);
-      const fades = obstructs(dx, dz, wood ? 1.03 : resident ? 0.38 : 0.82, propHeight) || d < 0.46;
-      if (!fades && !resident)
-        this.roofs.set(i, levels[i] + (wood ? 1.6 : this.terrain.buildings[i] === 2 ? 2.1 : 1.55));
-      this.prop(fades ? this.faded : this.neighbourhood, i, d < 11 || resident ? frame : undefined);
-      if (wood && d < 8 && i % 3 === 1 && wood !== 4) {
-        const fall = (time * 0.31 + variation(i, 198, 8)) % 1;
-        const leaf = 0.065 * Math.sin(fall * Math.PI);
-        actors.box(
-          x + dx + 0.57 * Math.sin(fall * 5 + i),
-          levels[i] + 1.54 * (1 - fall) + 0.04,
-          z + dz + 0.75 * fall,
-          leaf,
-          leaf * 0.4,
-          leaf * 1.3,
-          wood === 3 ? "#e2a241" : "#a9c767",
-          time,
-          1,
-          fall * 9,
-          fall * 5
-        );
-      }
+    const castle = this.buildings.update(
+      x,
+      z,
+      this.bearing,
+      this.distance,
+      this.land,
+      world,
+      this.roofs,
+      this.cutaways
+    );
+    for (const [j, lamp] of this.torches.entries()) {
+      lamp.intensity = 0;
+      if (!castle) continue;
+      const dx = j ? 0.7 : -0.7;
+      lamp.position.set(castle.x + dx, castle.y + 1.2, castle.z + 0.64);
+      lamp.intensity = 2.4 + 0.19 * Math.sin(time * 10 + j * 3) + 0.14 * Math.sin(time * 17);
     }
-    this.neighbourhood.upload();
+    if (frame.roaming) {
+      const town = this.field.signpost(x, z);
+      // Keep the central lane free. Each villager walks one edge of the
+      // crossroads, pausing to turn around before reaching the outer lots.
+      if (town && Math.hypot(town.x - x, town.z - z) < 22) {
+        for (let j = 0; j < 5; j++) {
+          const across = j % 2,
+            side = j < 2 ? -1 : 1;
+          const t = time * (0.082 + 0.008 * j) + j * 4.83 + (town.x % 8);
+          const offset = 4.34 * Math.sin(t) + 0.45;
+          const u = town.x + (across ? offset : side * 0.474);
+          const v = town.z + (across ? side * 0.528 : offset);
+          if (Math.hypot(u - x, v - z) < 0.46 || obstructs(u - x, v - z, 0.36, 1)) continue;
+          const direction = (across ? turn : 0) + Math.PI * 0.5 * (1 - Math.tanh(9 * Math.cos(t)));
+          this.inhabitants.villager(
+            u - this.land.originX,
+            this.field.height(u, v),
+            v - this.land.originZ,
+            direction,
+            TRAVELLER_SCALE * (0.87 + j * 0.022),
+            ["#62402b", "#365274", "#486c66", "#6c4250", "#73432c"][j],
+            "#dab878",
+            stride(offset),
+            Math.abs(Math.cos(t))
+          );
+        }
+      }
+      this.faded.upload();
+      return;
+    }
+    for (let j = -12; j <= 12; j++)
+      for (let i = -12; i <= 12; i++) {
+        if (!inside(x + i, z + j)) continue;
+        const tile = cellAt(x + i, z + j);
+        if (this.terrain.residents[tile] && !obstructs(i, j, 1.2, 3)) this.resident(tile, frame);
+      }
     const plan = world.map.journey,
       chapter = world.state.realm;
     if (chapter && plan && world.realm) {
@@ -532,54 +484,6 @@ export class Vista {
           0.965,
           "#adbbba"
         );
-      }
-      for (const site of [world.realm.castle, world.realm.vault]) {
-        const i = site.tile,
-          c = (i % COLUMNS) + 0.5,
-          r = Math.floor(i / COLUMNS) + 0.5;
-        if (Math.hypot(c - x, r - z) > 37) continue;
-        const keep = site.site === "castle";
-        const base = r - (keep ? 1.16 : 1.66);
-        const behind =
-          obstructs(c - x, base - z, 2.35, keep ? 5.2 : 3) ||
-          (Math.abs(c - x) < 2.05 && z < base + 0.54 && z > base - 1.88);
-        if (behind) this.cutaways.add(i);
-        else {
-          actors.box(c, levels[i] - 0.39, base - 0.58, keep ? 4.24 : 3.83, 0.83, 2.42, "#726557");
-          monument(actors.at(c, levels[i] + 0.025, base), keep, time);
-        }
-        // Reveal the walkable courtyard under the roof. Occupied plots stay solid in both views.
-        for (let row = 1; row <= 3; row++)
-          for (let side = -2; side <= 2; side++) {
-            if (!inside(c + side, r - row)) continue;
-            const tile = i - row * COLUMNS + side;
-            if (!behind) {
-              this.roofs.set(tile, levels[i] + (keep ? (side === 0 ? 4.5 : 3.1) : 1.85));
-              continue;
-            }
-            if (this.terrain.water[tile] && !this.terrain.roads[tile]) continue;
-            const stone = actors.at(c + side, levels[tile], r - row);
-            const obstacle = this.terrain.buildings[tile];
-            if (obstacle) {
-              stone(0, 0.23, 0, 0.92, 0.46, 0.92, keep ? "#74685e" : "#476068");
-              stone(0, 0.49, 0, 0.98, 0.09, 0.98, keep ? "#b2a28d" : "#708a84");
-              stone(0, 0.575, 0, 0.68, 0.08, 0.68, keep ? "#ccba9e" : "#5e8082");
-            } else {
-              for (const s of [-1, 1]) stone(s * 0.244, 0.009, 0, 0.471, 0.018, 0.97, keep ? "#ac9d89" : "#5f7776");
-              if (Math.abs(side) === 2) stone(side * 0.182, 0.037, 0, 0.1, 0.055, 0.97, keep ? "#f0bb69" : "#74e6e5");
-            }
-          }
-        actors.box(c, levels[i] + 0.015, r, 0.86, 0.03, 0.94, keep ? "#ffbd49" : "#6ee3d4");
-        if (quest) actors.box(c, levels[i] + 1.02, r, 0.152, 2, 0.152, "#ffcd4b");
-      }
-      const cart = plan.path[chapter.cart],
-        cx = (cart % COLUMNS) + 0.5,
-        cz = Math.floor(cart / COLUMNS) + 0.5;
-      if (Math.hypot(cx - x, cz - z) > 0.94) {
-        const box = actors.at(cx, levels[cart], cz, 0, 0.73);
-        box(0, 0.334, 0, 0.81, 0.234, 0.639, "#76442f");
-        box(0, 0.591, 0, 0.75, 0.341, 0.6, chapter.waiting ? "#d95239" : "#eed39a");
-        for (const s of [-1, 1]) box(s * 0.285, 0.193, 0, 0.16, 0.384, 0.394, "#553535");
       }
     }
     for (const shrine of encounters.shrines) {
@@ -636,8 +540,9 @@ export class Vista {
 
   private characters(frame: SceneFrame) {
     const { x, z, heading, moving, time, encounters, dt, steps } = frame;
-    const { actors, levels } = this;
-    const playerY = levels[cellAt(x, z)];
+    const { actors } = this;
+    const ground = (x: number, z: number) => Math.max(0, this.field.height(x, z));
+    const playerY = Math.max(0, this.field.height(x, z));
     const { familiar, cast, wave, burst, powers, hurtTime, dodgeTime, dodgeHeading } = encounters;
     const strike = cast ?? wave ?? burst;
     const dodging = dodgeTime > 0;
@@ -664,15 +569,19 @@ export class Vista {
     this.facing = dodging ? dodgeHeading : face(this.facing, aim, dt * (cast || burst ? 2 : 1));
     this.walk += (Number(moving) - this.walk) * (1 - Math.exp(-19 * dt));
     const box = actors.at(x, playerY, z, this.facing, TRAVELLER_SCALE);
-    traveller(box, steps, "#245469", "#cb3c2e", {
+    this.knight.pose(
+      x - this.land.originX,
+      playerY,
+      z - this.land.originZ,
+      this.facing,
       time,
-      moving: this.walk,
+      steps,
+      this.walk,
       action,
       progress,
-      color: POWER_INFO[(burst?.art.powers ?? cast?.powers ?? wave?.powers ?? powers)[0]].color,
-      secondColor: burst && POWER_INFO[burst.art.powers[1]].color,
-      hit: hurtTime / HURT_SECONDS
-    });
+      hurtTime / HURT_SECONDS,
+      frame.roaming && playerY === 0
+    );
     if (moving && Math.floor(steps / Math.PI) !== Math.floor(this.lastSteps / Math.PI)) this.lastSteps = steps;
     if (dodging) {
       this.lastSteps = steps;
@@ -695,7 +604,7 @@ export class Vista {
         );
         box(spread, 0.08 + t * 0.26, -back, size, size, size, "#ebce97", t, t);
       }
-    } else if (moving && !this.terrain.water[cellAt(x, z)]) {
+    } else if (moving && !this.field.at(x, z).water) {
       const elapsed = (steps - this.lastSteps) / Math.PI;
       const side = Math.floor(steps / Math.PI) % 2 ? 1 : -1;
       for (let j = 0; j < 3; j++) {
@@ -712,21 +621,22 @@ export class Vista {
       }
     } else this.lastSteps = steps;
     const aura = encounters.ward || encounters.grace;
-    for (let k = 0; k < 12; k++) {
-      const a = time + (k * Math.PI) / 6;
-      box(
-        Math.cos(a) * 0.467,
-        aura ? 0.32 + 0.21 * Math.sin(a * 3) : 0.03,
-        Math.sin(a) * 0.467,
-        0.095,
-        aura ? 0.137 : 0.035,
-        0.095,
-        aura ? "#ffbe3e" : "#ffedab"
-      );
-    }
+    if (aura)
+      for (let k = 0; k < 12; k++) {
+        const a = time + (k * Math.PI) / 6;
+        box(
+          Math.cos(a) * 0.467,
+          aura ? 0.32 + 0.21 * Math.sin(a * 3) : 0.03,
+          Math.sin(a) * 0.467,
+          0.095,
+          aura ? 0.137 : 0.035,
+          0.095,
+          aura ? "#ffbe3e" : "#ffedab"
+        );
+      }
     for (const monster of encounters.monsters) {
       if (Math.abs(monster.x - x) > 28 || Math.abs(monster.z - z) > 28) continue;
-      const y = levels[cellAt(monster.x, monster.z)];
+      const y = Math.max(0, this.field.height(monster.x, monster.z));
       const toward = Math.atan2(x - monster.x, z - monster.z);
       let gait = this.gaits.get(monster);
       if (!gait) {
@@ -773,7 +683,7 @@ export class Vista {
       gait.z = monster.z;
       const scale = monster.guardian ? BEAST_SCALE * WARDEN_SCALE : BEAST_SCALE;
       const body = actors.at(monster.x, y, monster.z, gait.angle, scale);
-      creature(body, monster, time, gait);
+      this.beasts.draw(monster, y, scale, time, gait, this.land.originX, this.land.originZ);
       if (monster.guardian) wardenCrown(body, monster.guardian, time, crownHeight(monster));
       if (monster.swing) {
         const progress = 1 - monster.swing / SWING_SECONDS;
@@ -809,10 +719,10 @@ export class Vista {
         }
       }
     }
-    if (familiar && inside(familiar.x, familiar.z)) {
+    if (familiar) {
       const spirit = actors.at(
         familiar.x,
-        levels[cellAt(familiar.x, familiar.z)] + 0.62 + 0.09 * Math.sin(time * 5),
+        ground(familiar.x, familiar.z) + 0.46 + 0.09 * Math.sin(time * 5),
         familiar.z,
         this.bearing,
         0.68
@@ -834,27 +744,30 @@ export class Vista {
         );
       }
     }
-    if (burst) fusionEffects(actors.at(0, 0, 0), burst, levels);
-    else attackEffects(actors.at(0, 0, 0), encounters, levels);
+    if (burst) fusionEffects(actors.at(0, 0, 0), burst, ground);
+    else attackEffects(actors.at(0, 0, 0), encounters, ground);
     actors.upload();
   }
 
   private hiddenFromCamera(x: number, z: number) {
     const camera = this.camera.position;
-    const dx = camera.x - x,
-      dz = camera.z - z;
-    const start = cellAt(x, z),
-      head = this.levels[start] + 0.72;
+    const dx = camera.x + this.land.originX - x,
+      dz = camera.z + this.land.originZ - z;
+    const head = Math.max(0, this.field.height(x, z)) + 0.57;
     const steps = Math.ceil(Math.hypot(dx, dz) * 3);
     for (let k = 1; k < steps; k++) {
-      const t = k / steps;
-      const cx = x + t * dx,
+      const t = k / steps,
+        cx = x + t * dx,
         cz = z + t * dz;
-      if (!inside(cx, cz)) break;
-      const i = cellAt(cx, cz);
-      if (i === start) continue;
-      const roof = this.roofs.get(i) ?? this.levels[i];
-      if (roof > head + (camera.y - head) * t) return true;
+      const cell = this.field.at(cx, cz);
+      const roof = inside(cx, cz)
+        ? this.roofs.get(cellAt(cx, cz))
+        : cell.fortress
+          ? cell.height + 3
+          : cell.dwelling !== undefined
+            ? cell.height + 1.4
+            : undefined;
+      if ((roof ?? cell.height) > head + (camera.y - head) * t) return true;
     }
     return false;
   }
@@ -862,7 +775,9 @@ export class Vista {
   private overlay(frame: SceneFrame, ctx: CanvasRenderingContext2D) {
     const { width, height, encounters, simulation, goal, quest, x, z, time, trackedShrine } = frame;
     const project = (cx: number, cz: number, lift: number, pinTop = false) => {
-      point.set(cx, this.levels[cellAt(cx, cz)] + lift, cz).project(this.camera);
+      point
+        .set(cx - this.land.originX, Math.max(0, this.field.height(cx, cz)) + lift, cz - this.land.originZ)
+        .project(this.camera);
       if (point.z < 0 || point.z > 1 || Math.abs(point.x) > 1 || point.y < -1 || (!pinTop && point.y > 1)) return;
       return [((point.x + 1) * width) / 2, Math.max(pinTop ? 24 : 0, ((1 - point.y) * height) / 2)];
     };
@@ -875,52 +790,42 @@ export class Vista {
       ctx.fillStyle = color;
       ctx.fillText(name, px, py);
     };
-    if (simulation.realm) {
-      for (const site of [simulation.realm.castle, simulation.realm.vault]) {
-        const cx = (site.tile % COLUMNS) + 0.5,
-          cz = Math.floor(site.tile / COLUMNS) + 0.5;
-        if (this.cutaways.has(site.tile) || Math.hypot(cx - x, cz - z) > 25) continue;
-        const loc = project(cx, cz, site.site === "castle" ? 5.87 : 2.44) ?? project(cx, cz, 1.35);
-        if (loc)
-          label(
-            quest ? (site.site === "castle" ? "Apothecary" : "Healer") : site.name,
-            loc[0],
-            loc[1] - 8,
-            site.site === "castle" ? "#ffe298" : "#91ffff"
-          );
+    if (!frame.roaming) {
+      if (simulation.realm) {
+        for (const site of [simulation.realm.castle, simulation.realm.vault]) {
+          const cx = (site.tile % COLUMNS) + 0.5,
+            cz = Math.floor(site.tile / COLUMNS) + 0.5;
+          const range = Math.hypot(cx - x, cz - z);
+          // The touch HUD already names a site within interaction range.
+          if (this.cutaways.has(site.tile) || range > 25 || (width < 600 && range < 1.8)) continue;
+          const loc = project(cx, cz, site.site === "castle" ? 5.87 : 2.44) ?? project(cx, cz, 1.06);
+          if (loc)
+            label(
+              quest ? (site.site === "castle" ? "Apothecary" : "Healer") : site.name,
+              loc[0],
+              loc[1] - 8,
+              site.site === "castle" ? "#ffe298" : "#91ffff"
+            );
+        }
       }
-    }
-    for (const shrine of encounters.shrines) {
-      if (this.cutaways.has(shrine.tile)) continue;
-      const cx = (shrine.tile % COLUMNS) + 0.5,
-        cz = Math.floor(shrine.tile / COLUMNS) + 0.5;
-      const tracked = shrine.tile === trackedShrine?.tile;
-      if (Math.hypot(cx - x, cz - z) > (tracked ? 28 : 12) || (!tracked && this.hiddenFromCamera(cx, cz))) continue;
-      const loc = (tracked ? project(cx, cz, 4.85) : undefined) ?? project(cx, cz, 2.26);
-      if (loc) label(shrine.name, loc[0], loc[1] - 6, POWER_INFO[shrine.power].color);
-    }
-    if (
-      goal &&
-      goal.tile !== trackedShrine?.tile &&
-      goal.tile !== simulation.realm?.castle.tile &&
-      goal.tile !== simulation.realm?.vault.tile
-    ) {
-      const loc = project((goal.tile % COLUMNS) + 0.5, Math.floor(goal.tile / COLUMNS) + 0.5, 1.94);
-      if (loc) label(goal.name, loc[0], loc[1], "#ffdb79");
-    }
-    const player = project(x, z, 1.11 * TRAVELLER_SCALE);
-    if (player) {
-      const [px, py] = player;
-      ctx.fillStyle = "#ffd967";
-      ctx.strokeStyle = "#593821";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(px - 5, py - 8);
-      ctx.lineTo(px, py - 2);
-      ctx.lineTo(px + 5, py - 8);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.fill();
+      for (const shrine of encounters.shrines) {
+        if (this.cutaways.has(shrine.tile)) continue;
+        const cx = (shrine.tile % COLUMNS) + 0.5,
+          cz = Math.floor(shrine.tile / COLUMNS) + 0.5;
+        const tracked = shrine.tile === trackedShrine?.tile;
+        if (Math.hypot(cx - x, cz - z) > (tracked ? 28 : 12) || (!tracked && this.hiddenFromCamera(cx, cz))) continue;
+        const loc = (tracked ? project(cx, cz, 4.85) : undefined) ?? project(cx, cz, 2.26);
+        if (loc) label(shrine.name, loc[0], loc[1] - 6, POWER_INFO[shrine.power].color);
+      }
+      if (
+        goal &&
+        goal.tile !== trackedShrine?.tile &&
+        goal.tile !== simulation.realm?.castle.tile &&
+        goal.tile !== simulation.realm?.vault.tile
+      ) {
+        const loc = project((goal.tile % COLUMNS) + 0.5, Math.floor(goal.tile / COLUMNS) + 0.5, 1.94);
+        if (loc) label(goal.name, loc[0], loc[1], "#ffdb79");
+      }
     }
     const center = project(x, z, 0.55 * TRAVELLER_SCALE);
     const target = encounters.target(frame, i => simulation.blocked(i));
@@ -928,7 +833,7 @@ export class Vista {
       if (Math.abs(x - m.x) > 17 || Math.abs(z - m.z) > 17) continue;
       const barHeight = m.guardian
         ? (crownHeight(m) + 0.59) * BEAST_SCALE * WARDEN_SCALE
-        : (m.body === "mist" ? 2.16 : 1.935) * BEAST_SCALE;
+        : (crownHeight(m) + 0.14) * BEAST_SCALE;
       const gait = this.gaits.get(m);
       if (gait?.damage && gait.damage > 0 && time - gait.impact < 0.63) {
         const elapsed = (time - gait.impact) / 0.63;
@@ -954,69 +859,100 @@ export class Vista {
       ctx.fillRect(px - w / 2, py, (w * m.hp) / m.maxHp, 3);
       label(m.windup ? "Dodge!" : m.name, px, py - 7, m.windup ? "#ff8c6b" : POWER_INFO[m.powers[0]].color);
     }
-    const weather = simulation.weatherAt(cellAt(x, z));
-    if (weather.rain) {
-      const snow = weather.temperature < 0;
-      ctx.strokeStyle = snow ? "#faffffd9" : "#c5eaff80";
-      ctx.lineWidth = snow ? 2 : 1;
-      ctx.beginPath();
-      for (let j = 0; j < Math.min(680, 100 + weather.rain * 25000); j++) {
-        const px = (variation(j, 0, 73) * width + time * 56) % width;
-        const py = (variation(0, j, 17) * height + time * (snow ? 53 : 358)) % height;
-        ctx.moveTo(px, py);
-        ctx.lineTo(px + 2, py + (snow ? 2 : 12));
-      }
-      ctx.stroke();
-    }
   }
 
   draw(frame: SceneFrame, ctx: CanvasRenderingContext2D) {
     const { width, height, simulation, x, z, dt } = frame;
     const { camera, renderer, sun, fog, sky } = this;
     if (renderer.getContext().isContextLost()) throw Error("3D graphics context lost.");
+    const ratio = renderRatio(this.detail, width, height, window.devicePixelRatio);
+    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
     if (
       this.canvas.width !== Math.floor(width * renderer.getPixelRatio()) ||
       this.canvas.height !== Math.floor(height * renderer.getPixelRatio()) ||
       camera.aspect !== width / height
     ) {
       renderer.setSize(width, height, false);
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
+      // Reserve the lower part of a portrait screen for thumb controls. The
+      // view offset applies to projected strike cues and health bars as well.
+      const portrait = height > width && width <= 760;
+      const compact = height < 635;
+      camera.fov = portrait ? (compact ? 74 : 66) : 56;
+      const floor = portrait ? (compact ? 0.107 : 0.066) : 0;
+      camera.setViewOffset(width, height, 0, height * floor, width, height);
     }
-    if (Math.abs(x - this.lastX) > 6 || Math.abs(z - this.lastZ) > 6 || this.lastHour !== simulation.state.hour)
-      this.rebuild(frame);
+    this.land.update(x, z, simulation, this.detail);
+    const px = x - this.land.originX,
+      pz = z - this.land.originZ;
     const lerp = 1 - Math.exp(-12 * dt);
     this.bearing += (this.direction * turn - this.bearing) * lerp;
     this.distance += (this.targetDistance - this.distance) * lerp;
-    const level = this.levels[cellAt(x, z)];
+    const level = Math.max(0, this.field.height(x, z));
     this.altitude =
       this.altitude === undefined || Math.abs(level - this.altitude) > 2
         ? level
         : this.altitude + (level - this.altitude) * lerp;
     const y = this.altitude;
     const rig = cameraRig(this.distance);
-    camera.position.set(
-      x + Math.sin(this.bearing) * this.distance,
-      y + rig.elevation,
-      z + Math.cos(this.bearing) * this.distance
-    );
-    camera.lookAt(x, y + rig.focus, z);
-    const day = (1 - Math.cos(((simulation.state.hour % 24) * Math.PI) / 12)) / 2;
-    const storm = simulation.weatherAt(cellAt(x, z)).rain > 0.01;
+    const close = Math.max(0, 1 - Math.max(0, this.distance - 5) / 9);
+    rig.elevation -= close * (this.distance * 0.205);
+    this.pitch += (this.targetPitch - this.pitch) * lerp;
+    rig.focus += close * 0.222 - Math.min(0, this.pitch) * this.distance * 0.26;
+    rig.elevation = Math.max(0.143, rig.elevation + this.pitch * this.distance);
+    const sx = Math.sin(this.bearing),
+      sz = Math.cos(this.bearing);
+    const lift = clearSlope(this.distance, rig.focus, rig.elevation, offset => {
+      const cx = x + sx * offset,
+        cz = z + sz * offset;
+      return Math.max(0, this.field.height(cx, cz)) - y - 0.089;
+    });
+    this.lift += (lift - this.lift) * (lift > this.lift ? lerp : 1 - Math.exp(-5 * dt));
+    camera.position.set(px + sx * this.distance, y + rig.elevation + this.lift, pz + sz * this.distance);
+    camera.lookAt(px, y + rig.focus, pz);
+    const cycle = ((simulation.state.hour % 24) * Math.PI) / 12;
+    const day = (1 - Math.cos(cycle)) / 2;
+    const low = Math.sin(cycle) ** 2;
+    const weather = frame.roaming ? undefined : simulation.weatherAt(cellAt(x, z));
+    const storm = (weather?.rain ?? 0) > 0.01;
     const light = storm ? day * 0.54 : day;
-    fog.color.set("#7585a1").lerp(tone.set("#f6e8be"), light);
-    fog.near = this.distance + 1;
-    fog.far = Math.min(41, this.distance + 25);
-    sun.intensity = 1.44 + light * 1.19;
-    sky.intensity = 1.78 + light * 0.31;
-    sky.color.set("#becffc").lerp(tone.set("#fff4db"), light);
-    sun.color.set("#ffcfac").lerp(tone.set("#fff0cc"), light);
-    sun.position.set(x - 13, y + 19, z + 7);
-    sun.target.position.set(x, y, z);
-    this.paintSky(simulation.state.hour, width / height, storm);
+    fog.color.set("#4d6277").lerp(tone.set("#c9c3ac"), light);
+    fog.near = 4;
+    fog.far = storm ? 36 : 67;
+    this.scene.environmentIntensity = 0.18 + light * 0.35;
+    sun.intensity = (1.14 + day * 3.02 + low * 0.83) * (storm ? 0.47 : 1);
+    sky.intensity = 0.69 + light * 0.69;
+    sky.color.set("#98b5e1").lerp(tone.set("#fff1de"), light);
+    sky.groundColor.set("#676b86").lerp(tone.set("#b3a087"), light);
+    sun.color
+      .set("#b0cdfb")
+      .lerp(tone.set("#fff1d0"), light)
+      .lerp(tone.set("#ffbb7c"), low * 0.82);
+    aimSun(sun, px, y, pz, cycle, storm);
+    this.skyline.update(camera.position, this.env, light, fog.color, sun, storm);
+    const haze = storm ? 0.024 : 0.0065 + low * 0.005;
+    this.clock.value = frame.time;
+    this.woodland.update(x, z, this.bearing, this.land, simulation, this.detail, this.distance);
+    this.actors.originX = this.land.originX;
+    this.actors.originZ = this.land.originZ;
     this.landscape(frame);
     this.characters(frame);
-    renderer.render(this.scene, camera);
+    this.inhabitants.upload();
+    this.beasts.finish();
+    this.particles.update(
+      camera.position,
+      frame.time,
+      light,
+      camera.projectionMatrix.elements[5] * this.canvas.height * 0.5,
+      this.detail,
+      this.torches,
+      this.buildings.chimneys,
+      weather
+    );
+    // Reflection shaders use the sun's comparison texture. The main
+    // camera creates it on the first frame of a new renderer.
+    if (sun.shadow.map?.depthTexture) this.land.sea.reflect(renderer, this.scene, camera, this.detail);
+    if (this.lighting) this.lighting.draw(renderer, this.scene, camera, this.detail, frame.time, haze);
+    else renderer.render(this.scene, camera);
     this.overlay(frame, ctx);
   }
 }

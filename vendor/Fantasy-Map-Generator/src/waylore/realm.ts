@@ -200,6 +200,29 @@ export const endings: Record<Ending, string> = {
   causeway: "The common road · The towns raised the entire trade road by 45 cm. The rain runs free."
 };
 
+export type StoryNode = "vault" | "carried" | Ending;
+
+export function storyPath(state: RealmState) {
+  const path: StoryNode[] = ["vault"];
+  if (state.seal === "storm") path.push("storm");
+  else if (state.seal !== "sealed") {
+    path.push("carried");
+    if (state.seal !== "carried") path.push(state.seal);
+  }
+  return path;
+}
+
+export function branchStatus(state: RealmState, node: StoryNode) {
+  const path = storyPath(state);
+  const finished = state.seal !== "sealed" && state.seal !== "carried";
+  if (node === path.at(-1)) return finished ? "Your ending" : "Current";
+  if (path.includes(node)) return "Taken";
+  if (finished || (node === "storm" && state.seal === "carried")) return "Closed";
+  if (node === "causeway" && stone(state) < 3) return "Needs 3 stones";
+  if (state.seal === "sealed" && (node === "causeway" || node === "crown")) return "At the throne";
+  return "Open";
+}
+
 export function moveCart(state: RealmState, path: number[], blocked: (tile: number) => boolean) {
   for (let step = 0; step < REALM_RULES.cartSpeed; step++) {
     const next = state.cart + state.direction;

@@ -84,6 +84,7 @@ export interface SettlementCount {
 }
 
 export interface Terrain {
+  wildlands?: boolean;
   seed: number;
   direction?: WorldDirection;
   heights: Float32Array;
@@ -117,7 +118,57 @@ export function variation(x: number, z: number, seed: number): number {
   return ((n ^ (n >>> 13)) >>> 0) / 0x100000000;
 }
 
-export function sampleNativeWorld(native: NativeMap, refineValley = true, direction?: WorldDirection): Terrain {
+// Sample an absolute grid so adjacent patches share the same boundary values.
+export function groveNoise(x: number, z: number, scale: number, seed: number) {
+  const a = Math.floor(x / scale),
+    b = Math.floor(z / scale);
+  const ease = (t: number) => t * t * (3 - 2 * t);
+  const u = ease(x / scale - a),
+    v = ease(z / scale - b);
+  const row = (r: number) => variation(a, r, seed) * (1 - u) + variation(a + 1, r, seed) * u;
+  return row(b) * (1 - v) + row(b + 1) * v;
+}
+
+export function shapeWildlands(
+  columns: number,
+  heights: Float32Array,
+  water: Uint8Array,
+  roads: Uint8Array,
+  biomes: Uint8Array,
+  seed: number
+) {
+  // Feather relief out as it meets the coast or a mapped road.
+  const strength = new Uint8Array(heights.length).fill(5);
+  for (let i = 0; i < heights.length; i++) {
+    if (water[i] || roads[i]) strength[i] = 0;
+    else strength[i] = Math.min(5, 1 + (i % columns ? strength[i - 1] : 5), 1 + (strength[i - columns] ?? 5));
+  }
+  for (let i = heights.length - 1; i >= 0; i--) {
+    const x = i % columns,
+      z = Math.floor(i / columns);
+    strength[i] = Math.min(strength[i], 1 + (x + 1 < columns ? strength[i + 1] : 5), 1 + (strength[i + columns] ?? 5));
+    if (!strength[i]) continue;
+    const region = groveNoise(x, z, 38, seed + 31);
+    const fold = 1 - Math.abs(2 * groveNoise(x + 9 * region, z, 16, seed + 32) - 1);
+    const detail = groveNoise(x, z, 5, seed + 33);
+    const rise = ((fold ** 3 * (3 + 11 * region) + 3 * detail - 2.5) * strength[i]) / 5;
+    const h = Math.min(100, Math.max(SEA_LEVEL, heights[i] + rise));
+    heights[i] = Math.min(100, Math.max(SEA_LEVEL, h + ((Math.round(h / 1.6) * 1.6 - h) * 0.68 * strength[i]) / 5));
+    // Keep arid, alpine and polar habitat from the climate model.
+    if (biomes[i] >= 4 && biomes[i] <= 7) {
+      const moisture = groveNoise(x, z, 21, seed + 34) * 0.8 + detail * 0.2;
+      if (moisture < 0.34) biomes[i] = 4;
+      else if (moisture > 0.62) biomes[i] = h > 48 ? 9 : 6;
+    }
+  }
+}
+
+export function sampleNativeWorld(
+  native: NativeMap,
+  refineValley = true,
+  direction?: WorldDirection,
+  wildlands = false
+): Terrain {
   const { width, height } = native.options.map.graph;
   const { grid, pack } = native;
   const count = COLUMNS * ROWS;
@@ -197,6 +248,7 @@ export function sampleNativeWorld(native: NativeMap, refineValley = true, direct
     if (route?.group === "roads" || route?.group === "trails") traceRoad(route.points);
   }
 
+  if (wildlands) shapeWildlands(COLUMNS, heights, water, roads, biomes, Number(native.options.map.seed));
   const gridLayers = { columns: COLUMNS, rows: ROWS, heights, roads, water };
   const drainage = drainTerrain(COLUMNS, ROWS, heights, water, rain);
   const ground = heights.slice();
@@ -373,6 +425,7 @@ export function sampleNativeWorld(native: NativeMap, refineValley = true, direct
   }
   return {
     seed,
+    wildlands,
     direction,
     heights,
     ground,
@@ -453,6 +506,7 @@ export async function terrainAudit(terrain: Terrain, nativeHash: string) {
       ...WATERWAY_DEFAULTS,
       ...DRAINAGE_DEFAULTS,
       ...WAYLORE_SETTLEMENT_DEFAULTS,
+      wildlands: terrain.wildlands,
       direction: terrain.direction,
       columns: COLUMNS,
       rows: ROWS

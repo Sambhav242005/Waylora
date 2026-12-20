@@ -1,11 +1,15 @@
 import { DRAINAGE_DEFAULTS } from "./drainage";
-import { DODGE_SECONDS, type Encounters, POWER_INFO } from "./encounters";
+import { warnOfStrike } from "./effects";
+import { DODGE_SECONDS, type Encounters, POWER_INFO, waveRadius } from "./encounters";
+import { CHUNK, Expedition, Frontier, type Place } from "./frontier";
 import { journeyGoal, type RoadStop } from "./journey";
 import { drawOverlays } from "./overlays";
+import type { Detail } from "./patterns";
 import type { Shrine } from "./sanctuaries";
 import { FOOT_PIXELS, stride } from "./scale";
 import { SIMULATION_DEFAULTS, type WorldSimulation } from "./simulation";
-import { COLUMNS, cellAt, inside, landColor, ROWS, riverColor, type Terrain, variation } from "./terrain";
+import { Survey } from "./survey";
+import { COLUMNS, cellAt, groveNoise, inside, landColor, ROWS, riverColor, type Terrain, variation } from "./terrain";
 import { Vista } from "./vista";
 import { TERRAIN_TEXELS as TEXELS } from "./waterways";
 import { weatherFront, weatherNoise } from "./weather";
@@ -233,7 +237,8 @@ function placeTrees(terrain: Terrain): Uint8Array {
               : biome === 1
                 ? 0.045
                 : 0;
-      if (variation(x, z, terrain.seed - 9) >= density) continue;
+      const grove = terrain.wildlands ? groveNoise(tx, tz, 13, terrain.seed + 35) : 0.5;
+      if (variation(x, z, terrain.seed - 9) >= density * (0.2 + 1.6 * grove)) continue;
       trees[i] = biome === 1 ? 4 : biome === 3 ? 5 : biome === 8 || biome === 9 ? 2 : jitter > 0.62 ? 3 : 1;
     }
   }
@@ -372,6 +377,7 @@ const viewportStart = (center: number, visible: number, extent: number) =>
   visible >= extent ? (extent - visible) / 2 : clamp(center - visible / 2, 0, extent - visible);
 
 export class Explorer {
+  private readonly survey = new Survey();
   private readonly context: CanvasRenderingContext2D;
   private readonly ground: HTMLCanvasElement;
   private readonly waterLayer = newCanvas(COLUMNS, ROWS);
@@ -424,13 +430,20 @@ export class Explorer {
       }
     }
   }
+  readonly expedition: Expedition;
   private vista?: Vista;
+  setDetail(value: Detail) {
+    this.vista?.setDetail(value);
+  }
   private perspective = false;
   private steps = 0;
   heading = Math.PI;
 
   get in3D() {
     return this.perspective && !this.god;
+  }
+  get cameraBearing() {
+    return this.vista?.cameraBearing ?? 0;
   }
   get bearing() {
     return this.in3D ? (this.vista?.direction ?? 0) : 0;
@@ -439,7 +452,7 @@ export class Explorer {
   setPerspective(enabled: boolean) {
     if (enabled && !this.vista) {
       try {
-        this.vista = new Vista(this.terrain, this.trees);
+        this.vista = new Vista(this.expedition.field);
         this.canvas.before(this.vista.canvas);
       } catch (error) {
         console.warn("Using the overhead camera", error);
@@ -452,6 +465,13 @@ export class Explorer {
     this.previous = "";
   }
 
+  look(dx: number, dy: number) {
+    if (this.in3D) this.vista?.look(dx, dy);
+  }
+  resetView(pitch = 0) {
+    this.vista?.resetView(pitch);
+    this.heading = Math.PI;
+  }
   rotate(side: number) {
     if (this.in3D) this.vista?.rotate(side);
   }
@@ -477,6 +497,7 @@ export class Explorer {
     this.ground = paintGround(terrain);
     this.towns = [...terrain.settlements].sort((a, b) => Number(b.capital) - Number(a.capital));
     this.trees = placeTrees(terrain);
+    this.expedition = new Expedition(new Frontier(terrain, this.trees));
     this.start = chooseSpawn(terrain, this.trees);
     // Prefer a representative interior tile near a settled road when available.
     const scores = new Map<number, number>();
@@ -778,19 +799,77 @@ export class Explorer {
     return this.god?.scale ?? this.scale;
   }
 
+  private drawFrontier(ctx: CanvasRenderingContext2D, p: Place, width: number, height: number) {
+    const scale = Math.max(this.scale, 8, Math.max(width, height) / (3 * CHUNK));
+    this.survey.draw(
+      ctx,
+      this.expedition.field,
+      p.x - width / (2 * scale),
+      p.z - height / (2 * scale),
+      width,
+      height,
+      scale
+    );
+    if (this.encounters) {
+      for (const m of this.encounters.monsters) {
+        const dx = m.x - p.x,
+          dz = m.z - p.z;
+        if (!m.hp || Math.abs(dx) * scale > width / 2 + 22 || Math.abs(dz) * scale > height / 2 + 22) continue;
+        const x = width / 2 + dx * scale,
+          z = height / 2 + dz * scale;
+        const size = m.guardian ? 14 : 10;
+        ctx.fillStyle = m.windup ? "#fc794e" : "#391d28";
+        ctx.beginPath();
+        ctx.arc(x, z, size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = POWER_INFO[m.powers[0]].color;
+        for (const s of [-1, 1]) ctx.fillRect(x + 4 * s - 1, z - 1, 3, 2);
+        ctx.fillStyle = "#44151d";
+        ctx.fillRect(x - 14, z - size - 7, 28, 4);
+        ctx.fillStyle = "#ed8254";
+        ctx.fillRect(x - 14, z - size - 7, (28 * m.hp) / m.maxHp, 4);
+        if (m.windup) warnOfStrike(ctx, width / 2, height / 2, dx, dz, 0, m.windup);
+      }
+      const cast = this.encounters.cast,
+        wave = this.encounters.wave;
+      if (cast || wave) {
+        ctx.strokeStyle = POWER_INFO[this.encounters.powers[0]].color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        if (cast) {
+          ctx.moveTo(width / 2, height / 2);
+          ctx.lineTo(width / 2 + (cast.toX - p.x) * scale, height / 2 + (cast.toZ - p.z) * scale);
+        }
+        if (wave)
+          ctx.arc(
+            width / 2 + (wave.x - p.x) * scale,
+            height / 2 + (wave.z - p.z) * scale,
+            waveRadius(wave) * scale,
+            0,
+            Math.PI * 2
+          );
+        ctx.stroke();
+      }
+    }
+    ctx.drawImage(this.hero[1], width / 2 - 12, height / 2 - 24, 24, 32);
+  }
+
+  combatPosition() {
+    return this.expedition.location ?? this.position();
+  }
+  // Campaign services only see the saved anchor, never an unbounded array index.
   position(): { x: number; z: number; biome: number } {
     return { x: this.x, z: this.z, biome: this.terrain.biomes[cellAt(this.x, this.z)] };
   }
 
   private obstruction(x: number, z: number): string {
-    if (!inside(x, z)) return "World boundary";
     const i = cellAt(x, z),
       previous = cellAt(this.x, this.z);
     if (i === previous) return "";
     const { water, roads, heights } = this.terrain;
     const ground = this.simulation ? this.terrain.ground : heights;
     const dryBed = Boolean(this.simulation && !this.simulation.ocean[i] && this.simulation.state.surface[i] < 0.005);
-    if (water[i] === 1 && !dryBed) return "Deep water — follow a road crossing";
+    if (water[i] === 1 && !dryBed) return "Deep water · G to swim beyond the charted coast";
     if (water[i] === 2 && !roads[i] && !dryBed) return "River channel — find a bridge";
     if (this.terrain.buildings[i]) return "Building ahead — use the marked entrance";
     if (this.simulation && !this.simulation.canStep(previous, i))
@@ -803,12 +882,19 @@ export class Explorer {
     this.weatherFrame += dt;
     this.waterBlend = Math.min(1, this.waterBlend + dt / 1.4); // visual interpolation only (default)
     const time = dt / Math.max(1, Math.hypot(forwards, sideways));
-    const oldX = this.x,
-      oldZ = this.z;
+    const trip = this.expedition;
+    const oldX = trip.location?.x ?? this.x,
+      oldZ = trip.location?.z ?? this.z;
     if (this.god) {
-      this.pan(sideways * time * 255, -forwards * time * 255); // camera speed in pixels/sec (default)
+      this.pan(sideways * time * 255, -forwards * time * 255);
     } else {
-      const speed = this.in3D ? 3.45 : Math.min(WALK_SPEED, 210 / this.scale);
+      const speed = !this.in3D
+        ? Math.min(WALK_SPEED, 210 / this.scale)
+        : trip.location
+          ? trip.field.height(oldX, oldZ) < 0
+            ? 0.83
+            : 1.63
+          : 1.24;
       let step = speed * time;
       if (dodgeSeconds && this.encounters) {
         this.heading = this.encounters.dodgeHeading;
@@ -816,26 +902,33 @@ export class Explorer {
         forwards = -Math.cos(this.heading);
         step = (1.9 * dodgeSeconds) / DODGE_SECONDS;
       } else if (forwards || sideways) this.heading = Math.atan2(sideways, -forwards);
-      const x = this.x + sideways * step,
-        z = this.z - forwards * step;
-      this.feedback = "";
-      const horizontal = sideways ? this.obstruction(x, this.z) : "";
-      const before = cellAt(this.x, this.z);
-      if (!horizontal) this.x = x;
-      else this.feedback = horizontal;
-      if (cellAt(this.x, this.z) !== before) this.walked.push(cellAt(this.x, this.z));
-      const vertical = forwards ? this.obstruction(this.x, z) : "";
-      const middle = cellAt(this.x, this.z);
-      if (!vertical) this.z = z;
-      else this.feedback = vertical;
-      if (cellAt(this.x, this.z) !== middle) this.walked.push(cellAt(this.x, this.z));
+      const x = oldX + sideways * step,
+        z = oldZ - forwards * step;
+      if (trip.location || !inside(x, z)) {
+        if (!trip.location) trip.start(this.position());
+        trip.move(sideways * step, -forwards * step);
+      } else {
+        this.feedback = "";
+        const horizontal = sideways ? this.obstruction(x, this.z) : "";
+        const before = cellAt(this.x, this.z);
+        if (!horizontal) this.x = x;
+        else this.feedback = horizontal;
+        if (cellAt(this.x, this.z) !== before) this.walked.push(cellAt(this.x, this.z));
+        const vertical = forwards ? this.obstruction(this.x, z) : "";
+        const middle = cellAt(this.x, this.z);
+        if (!vertical) this.z = z;
+        else this.feedback = vertical;
+        if (cellAt(this.x, this.z) !== middle) this.walked.push(cellAt(this.x, this.z));
+      }
       if (forwards) this.facing = Number(forwards > 0);
     }
-    const distance = Math.hypot(this.x - oldX, this.z - oldZ);
+    const player = trip.location ?? this.position();
+    const distance = Math.hypot(player.x - oldX, player.z - oldZ);
     this.steps += stride(distance);
-    const camera = this.god ?? { x: this.x, z: this.z, scale: this.scale };
+    const camera = this.god ?? { x: player.x, z: player.z, scale: this.scale };
     const scale = camera.scale;
-    const centerWeather = this.simulation?.weatherAt(cellAt(camera.x, camera.z));
+    const centerWeather =
+      trip.location && !this.god ? undefined : this.simulation?.weatherAt(cellAt(camera.x, camera.z));
     const isStorm = (centerWeather?.rain ?? 0) >= 0.012;
     const animationRate = !this.god && scale >= 3 ? 30 : centerWeather?.rain || this.hasFlooding ? 16 : 4;
     const animFrame = Math.floor(this.weatherFrame * animationRate);
@@ -872,8 +965,9 @@ export class Explorer {
       try {
         this.vista.draw(
           {
-            x: this.x,
-            z: this.z,
+            x: player.x,
+            z: player.z,
+            roaming: Boolean(trip.location),
             heading: this.heading,
             moving: distance > 0,
             steps: this.steps,
@@ -898,6 +992,10 @@ export class Explorer {
         this.vista = undefined;
         this.feedback = "3D unavailable. Switched to the overhead view.";
       }
+    }
+    if (trip.location && !this.god) {
+      this.drawFrontier(ctx, player, width, height);
+      return;
     }
     ctx.fillStyle = WATER;
     ctx.fillRect(0, 0, width, height);

@@ -1,4 +1,6 @@
 import { ensureEl as el } from "@/utils/node-utils";
+import { FORMS } from "./bestiary";
+import { hideBestiary, showBestiary } from "./catalog";
 import {
   affinity,
   DISCIPLINES,
@@ -8,12 +10,12 @@ import {
   type Monster,
   POWER_INFO
 } from "./encounters";
-import { portrait } from "./figures";
 import { FUSIONS, type Fusion } from "./fusion";
 import { fusionIcon } from "./fusion-art";
 
 export const fieldGuide = el<HTMLDialogElement>("field-guide");
 el("guide-close").onclick = () => fieldGuide.close();
+fieldGuide.addEventListener("close", hideBestiary);
 
 export function drawGlyph(canvas: HTMLCanvasElement, art?: Fusion) {
   canvas.hidden = !art;
@@ -29,6 +31,8 @@ function section(id: string) {
     el(pane).hidden = pane !== id;
     button.setAttribute("aria-pressed", String(pane === id));
   }
+  if (id === "creatures") showBestiary(el("bestiary"));
+  else hideBestiary();
   fieldGuide.scrollTop = 0;
 }
 
@@ -153,10 +157,13 @@ export function openGuide(scene: Encounters, player: { x: number; z: number }, c
       .filter(Boolean)
       .join("-");
     location.textContent = `${m.hp}/${m.maxHp} HP · ${Math.ceil(distance(m))} tiles ${direction} · ${m.mode}`;
-    parts.append(name, `${m.head} · ${m.mouth} · ${m.hands} · ${m.body}`, location);
+    parts.append(name, FORMS[m.species ?? "hound"].lore, location);
     const link = document.createElement("b");
     link.textContent = "Compare ›";
-    button.append(portrait(m), parts, link);
+    const thumbnail = document.createElement("canvas");
+    thumbnail.dataset.species = m.species ?? "hound";
+    thumbnail.setAttribute("aria-hidden", "true");
+    button.append(thumbnail, parts, link);
     button.onclick = () => compare(m);
     creatures.append(button);
   }

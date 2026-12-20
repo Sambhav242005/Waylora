@@ -47,16 +47,21 @@ export function warnOfStrike(
   ctx.restore();
 }
 
-export function attackEffects(box: Block, encounters: Pick<Encounters, "cast" | "wave">, levels: Float32Array) {
+export function attackEffects(
+  box: Block,
+  encounters: Pick<Encounters, "cast" | "wave">,
+  levels: Float32Array | ((x: number, z: number) => number)
+) {
   const { cast, wave } = encounters;
   if (!cast && !wave) return;
   const origin = (cast ?? wave)!;
   const { x, z, powers } = origin;
-  const h = levels[cellAt(x, z)];
+  const h = typeof levels === "function" ? levels(x, z) : levels[cellAt(x, z)];
   const progress = 1 - origin.time / origin.duration;
   const primary = POWER_INFO[powers[0]].color;
   const accent = POWER_INFO[powers[1] ?? powers[0]].color;
-  const height = (cx: number, cz: number) => (inside(cx, cz) ? levels[cellAt(cx, cz)] : h);
+  const height =
+    typeof levels === "function" ? levels : (cx: number, cz: number) => (inside(cx, cz) ? levels[cellAt(cx, cz)] : h);
   if (wave) {
     const radius = waveRadius(wave);
     const charge = Math.min(1, progress * 4);
@@ -133,7 +138,7 @@ export function attackEffects(box: Block, encounters: Pick<Encounters, "cast" | 
     }
   }
   const burst = (progress - (cast.kind === "slash" ? 0.42 : 0.68)) / (cast.kind === "slash" ? 0.58 : 0.32);
-  if (cast.hit && burst > 0 && inside(toX, toZ)) {
+  if (cast.hit && burst > 0 && (typeof levels === "function" || inside(toX, toZ))) {
     for (let i = 0; i < 11; i++) {
       const a = (i * tau) / 11;
       const d = burst * (0.25 + 0.09 * (i % 4)),

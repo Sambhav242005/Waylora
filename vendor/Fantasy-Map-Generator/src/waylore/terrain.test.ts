@@ -1,7 +1,15 @@
 import { expect, it } from "vitest";
 import { censusCSV, peoplePerRoof, totals } from "./census";
 import { DEFAULT_TILE_PIXELS } from "./explorer";
-import { COLUMNS, defaultDirection, MAP_SIZES, type NativeMap, sampleNativeWorld, terrainAudit } from "./terrain";
+import {
+  COLUMNS,
+  defaultDirection,
+  MAP_SIZES,
+  type NativeMap,
+  sampleNativeWorld,
+  shapeWildlands,
+  terrainAudit
+} from "./terrain";
 
 function nativeMap(): NativeMap {
   const { columns: width, rows: height } = MAP_SIZES.classic;
@@ -120,4 +128,29 @@ it("fits directed streets, roofs and farms without moving the native route or ov
   const audit = await terrainAudit(terrain, "fixture");
   const other = await terrainAudit({ ...terrain, direction: { ...direction, threat: "high" } }, "fixture");
   expect(other.terrainHash).not.toBe(audit.terrainHash);
+});
+
+it("generates reproducible wildlands without moving roads, oceans or desert habitat", () => {
+  const sample = (seed: number) => {
+    const width = 96,
+      size = width ** 2;
+    const height = new Float32Array(size).fill(42);
+    const water = new Uint8Array(size),
+      roads = new Uint8Array(size);
+    const biome = new Uint8Array(size).fill(5);
+    water.fill(1, 0, width);
+    height.fill(10, 0, width);
+    roads.fill(1, width * 8, width * 9);
+    biome.fill(1, width, width * 2);
+    shapeWildlands(width, height, water, roads, biome, seed);
+    expect(height.slice(0, width).every(h => h === 10)).toBe(true);
+    expect(height.slice(width * 8, width * 9).every(h => h === 42)).toBe(true);
+    expect(biome.slice(width, width * 2).every(b => b === 1)).toBe(true);
+    expect(new Set(biome).size).toBeGreaterThan(2);
+    expect(Math.max(...height)).toBeGreaterThan(48);
+    return { height, biome };
+  };
+  const original = sample(724);
+  expect(sample(724)).toEqual(original);
+  expect(sample(725).height).not.toEqual(original.height);
 });

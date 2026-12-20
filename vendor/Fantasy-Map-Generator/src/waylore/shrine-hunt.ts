@@ -13,7 +13,7 @@ export function worldShrines(
   direction: WorldDirection,
   landmarks: number[]
 ): Shrine[] {
-  const occupied = denTiles(terrain, spawn, direction);
+  const occupied = denTiles(terrain, spawn, direction, true);
   for (const tile of landmarks) {
     for (let row = -4; row <= 2; row++) {
       for (let col = -3; col <= 3; col++) occupied.add(tile + row * COLUMNS + col);

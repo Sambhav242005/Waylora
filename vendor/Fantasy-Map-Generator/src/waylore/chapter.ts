@@ -1,5 +1,6 @@
 import { ensureEl as el } from "@/utils/node-utils";
 import {
+  branchStatus,
   endings,
   HALL_HEIGHT,
   HALL_WIDTH,
@@ -8,7 +9,9 @@ import {
   nearby,
   type RealmAction,
   type RealmState,
-  stone
+  type StoryNode,
+  stone,
+  storyPath
 } from "./realm";
 import type { WorldSimulation } from "./simulation";
 
@@ -32,7 +35,9 @@ export function updateChapter(world: WorldSimulation, disabled: boolean) {
   el("chapter").hidden = !sites;
   if (!state || !sites || !player) return;
   el("chapter-goal").textContent = chapterGoal(state, world);
-  el("branch-progress").textContent = `${chapterGoal(state, world)} You have ${stone(state)} of 3 stones.`;
+  el("branch-progress").textContent = chapterGoal(state, world);
+  el("branch-ledger").textContent =
+    `Riverstone  ${stone(state)} / 3   ·   Road blocks  ${state.paving.length}   ·   Cart deliveries  ${state.deliveries}`;
   for (const site of [sites.castle, sites.vault]) {
     const button = el<HTMLButtonElement>(`to-${site.site}`);
     const place = site.site === "castle" ? "castle" : "dungeon";
@@ -48,16 +53,69 @@ export function updateChapter(world: WorldSimulation, disabled: boolean) {
   build.disabled = disabled || !world.map.roads[player.tile];
   el("cart").textContent =
     `Trade cart ${state.waiting ? "waiting for water to recede" : `to ${state.direction === 1 ? world.map.journey!.destination.name : world.map.journey!.origin.name}`} · ${state.deliveries} deliveries`;
-  for (const node of branches.querySelectorAll<HTMLElement>("[data-node]")) {
-    const key = node.dataset.node;
-    node.classList.toggle(
-      "taken",
-      key === "vault" || key === state.seal || (key === "carried" && ["crown", "causeway"].includes(state.seal))
-    );
+  const path = storyPath(state);
+  const current = path.at(-1)!;
+  const nodes = branches.querySelectorAll<HTMLButtonElement>("[data-node]");
+  const inspect = (key: StoryNode) => {
+    for (const button of nodes) button.setAttribute("aria-pressed", String(key === button.dataset.node));
+    const [title, scene, rule] = storyScene(key, state, sites.vault.name, sites.castle.name);
+    el("branch-heading").textContent = title;
+    el("branch-scene").textContent = scene;
+    el("branch-rule").textContent = rule;
+  };
+  for (const button of nodes) {
+    const key = button.dataset.node as StoryNode;
+    const status = branchStatus(state, key);
+    button.classList.toggle("taken", path.includes(key));
+    button.classList.toggle("foreclosed", status === "Closed");
+    button.querySelector("small")!.textContent = status;
+    button.onclick = () => inspect(key);
+  }
+  el("choices").onclick = () => {
+    if (el("chapter").hidden || branches.open) return;
+    inspect(current);
+    branches.showModal();
+    branches.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+  };
+}
+
+function storyScene(key: StoryNode, state: RealmState, vault: string, castle: string) {
+  switch (key) {
+    case "vault":
+      return [
+        vault,
+        "Each spring the cart driver cuts a mark where the flood reaches the gate. This year the water took the gate. Beneath the road, a blue seal still hums.",
+        `Search the dungeon for the seal. You have mined ${state.mined.length} of 3 veins.`
+      ];
+    case "carried":
+      return [
+        castle,
+        "The keeper wants the seal for the castle wells. Outside, the driver waits with a cart full of tools. “Give us stone,” she says. “We can live with rain.”",
+        "Taking the seal closes the storm path. Visit the throne to decide who gets it."
+      ];
+    case "storm":
+      return [
+        "The broken sky",
+        "At the first crack, the water in the lamps rises in silver threads. By morning the old river has found its bed again. The driver moves her flood marks up the hill.",
+        endings.storm.split(" · ")[1]
+      ];
+    case "crown":
+      return [
+        "The dry crown",
+        "The keeper locks the seal beneath the cistern. For the first time in years, the west stair dries. Beyond the walls, the driver still checks the ford before dawn.",
+        endings.crown.split(" · ")[1]
+      ];
+    case "causeway":
+      return [
+        "The common road",
+        "Three stones carry the seal’s blue light from milepost to milepost. The driver takes the first cart across. Halfway over she stops to watch the river pass beneath her.",
+        state.seal === "causeway" || stone(state) === 3
+          ? endings.causeway.split(" · ")[1]
+          : "Bring three unused stones to the throne to raise the trade road by 45 cm. Mine veins in the vault and reclaim laid blocks with B."
+      ];
   }
 }
 
-el("choices").onclick = () => branches.showModal();
 el("close-branches").onclick = () => branches.close();
 el("leave-hall").onclick = () => hallDialog.close();
 
@@ -149,9 +207,7 @@ export function enterHall(hall: Hall, world: WorldSimulation, perform: (action: 
     working = false;
   const castle = hall.site === "castle";
   el("hall-title").textContent = hall.name;
-  el("hall-story").textContent = castle
-    ? "The keeper waits by the red throne. Bring the seal here to quiet the rains, or bring three stones too and raise the trade road."
-    : "The old miners hid the rain seal beyond the galleries. Gold marks riverstone. Blue marks the seal.";
+
   function button(label: string, action: RealmAction, disabled = false) {
     const b = document.createElement("button");
     b.type = "button";
@@ -174,6 +230,13 @@ export function enterHall(hall: Hall, world: WorldSimulation, perform: (action: 
   }
   function render() {
     const state = world.state.realm!;
+    const chapter = state.seal === "sealed" ? "vault" : state.seal;
+    el("hall-story").textContent =
+      chapter === "vault" && castle
+        ? "The keeper waits by the red throne. Find the rain seal in the dungeon before returning here."
+        : !castle && (chapter === "carried" || chapter === "vault")
+          ? "The driver has left a pick by the door. “Blue marks the seal. Gold marks riverstone. Take three blocks and we can raise the road.”"
+          : storyScene(chapter, state, world.realm!.vault.name, world.realm!.castle.name)[1];
     drawHall(hall, state, cell);
     actions.replaceChildren();
     const pack = `${stone(state)}/3 stones`;

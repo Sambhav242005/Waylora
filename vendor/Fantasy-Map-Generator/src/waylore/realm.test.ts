@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createRealm, hallPath, moveCart, newRealm, stone } from "./realm";
+import { branchStatus, createRealm, hallPath, moveCart, newRealm, stone, storyPath } from "./realm";
 import { WorldSimulation } from "./simulation";
 
 const path = Array.from({ length: 10 }, (_, i) => 25 + i);
@@ -100,4 +100,25 @@ it("moves trade independently and waits for an impassable tile to reopen", () =>
   expect(state).toMatchObject({ cart: 1, waiting: true });
   for (let i = 0; i < 3; i++) moveCart(state, path, () => false);
   expect(state).toMatchObject({ cart: 9, waiting: false, direction: -1, deliveries: 1 });
+});
+
+it("tracks both forks, permanent endings and reclaimable riverstone without changing the save", () => {
+  const state = newRealm();
+  expect(storyPath(state)).toEqual(["vault"]);
+  expect(branchStatus(state, "storm")).toBe("Open");
+  state.seal = "carried";
+  expect(branchStatus(state, "storm")).toBe("Closed");
+  state.mined.push(1, 2, 3);
+  state.paving.push(9);
+  expect(branchStatus(state, "causeway")).toBe("Needs 3 stones");
+  state.paving.pop();
+  expect(branchStatus(state, "causeway")).toBe("Open");
+  for (const seal of ["crown", "causeway", "storm"] as const) {
+    state.seal = seal;
+    const snapshot = structuredClone(state);
+    expect(storyPath(state)).toEqual(seal === "storm" ? ["vault", "storm"] : ["vault", "carried", seal]);
+    expect(branchStatus(state, seal)).toBe("Your ending");
+    expect(branchStatus(state, seal === "storm" ? "carried" : "storm")).toBe("Closed");
+    expect(state).toEqual(snapshot);
+  }
 });

@@ -1,0 +1,486 @@
+/* The field view shares the map's locally bundled book face. */
+@font-face {
+  font-family: "Waylore Fell";
+  src: url("/watabou/Assets/IMFellGreatPrimer-Regular.woff") format("woff");
+  font-display: swap;
+}
+:root {
+  --book: "Waylore Fell", Georgia, serif;
+  --ink: #0c1515;
+  --brass: #dfbb78;
+  --ivory: #fff4d9;
+  --edge: #cda56280;
+  --wash: #0e1718ed;
+  --shade: 0 2px 5px #040708de;
+  scrollbar-color: #796a4d #111e1c;
+  caret-color: var(--brass);
+}
+::selection { background: #74512a; color: var(--ivory); }
+.top {
+  background: var(--ink);
+  border-color: var(--edge);
+  gap: 10px;
+}
+.emblem { color: var(--brass); flex: none; }
+.brand, .product { display: block; }
+.brand { font: 1.85rem/1 var(--book); color: var(--ivory); }
+.product { font-size: .78rem; color: #d3c5a5; line-height: 1.3; }
+.intro-title, .workbench :is(h1,h2), dialog h2 { font-family: var(--book); }
+.views, .world-tools { display: flex; gap: clamp(4px, 1vw, 18px); }
+.views { height: 100%; }
+.top button {
+  color: #dbd9ca;
+  font-size: .94rem;
+  white-space: nowrap;
+  border: none;
+  background: none;
+  padding: 6px 10px;
+  border-radius: 0;
+}
+.views button { position: relative; }
+.views button[aria-pressed=true], .world-tools button[aria-expanded=true], #sound[aria-pressed=true] { color: var(--brass); }
+.views button[aria-pressed=true]::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--brass);
+}
+.views button[aria-pressed=true]::after {
+  content: "";
+  position: absolute;
+  inset: auto auto -3px calc(50% - 4px);
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  background: var(--brass);
+  z-index: 1;
+}
+#journal-toggle { border: 1px solid var(--edge); color: var(--ivory); padding-inline: 16px; }
+#sound { display: grid; place-items: center; }
+.top button:hover:not(:disabled), .travel button:hover, .travel button[aria-pressed=true],
+.motion button:active, .battle-actions button:hover, .battle-actions button:active {
+  color: #ffebb6;
+  background: #d3ae6726;
+}
+.top button:focus-visible { outline-offset: -3px; }
+
+.stage {
+  --gutter: clamp(14px, 2vw, 34px);
+  --floor: max(14px, env(safe-area-inset-bottom));
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.stage[data-view=explore]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(#050a10a6, transparent 15%, transparent 74%, #050b11c7),
+    radial-gradient(ellipse farthest-corner at center, transparent 57%, #09121b66);
+}
+.stage :is(.hud,.battle,.travel,.motion,#disaster,#compass) { z-index: 1; }
+.hud { inset: var(--gutter) var(--gutter) auto; }
+.position {
+  position: relative;
+  color: var(--ivory);
+  text-shadow: var(--shade);
+  max-width: min(22rem, 36cqw);
+  min-width: 0;
+  padding: 0 8px 14px 0;
+  isolation: isolate;
+}
+.position::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--gutter)) -44px -38px calc(-1 * var(--gutter));
+  pointer-events: none;
+  z-index: -1;
+  background: radial-gradient(ellipse farthest-side at 0 20%, #061014ef 10%, #071014ac 67%, transparent);
+}
+.vitals { display:flex; align-items:center; gap:7px; margin-bottom:12px; white-space:nowrap; }
+.heart, .crystal { flex:none; width:22px; height:22px; margin-right:-3px; }
+.heart { color:#ffb796; }
+.crystal { color:#f5cc74; margin-left:6px; }
+#health, #shards { font-weight:600; font-size:.88rem; }
+#shards { color:#ffe4a4; }
+#vitality {
+  min-width: 42px;
+  width: clamp(5rem, 11cqw, 10rem);
+  height: 11px;
+  flex: 1;
+  appearance: none;
+  border: 1px solid #e2b67d;
+  border-radius: 1px;
+  background: #311e1c;
+}
+#vitality::-webkit-meter-bar { background: #311e1c; border: 0; border-radius: 0; }
+#vitality::-webkit-meter-optimum-value { background: linear-gradient(#f28b67, #c64436 48%, #8b2d28); }
+#vitality::-moz-meter-bar { background: #e15c4a; }
+#objective-hud { display: block; font: 1.65rem/1.1 var(--book); color: var(--ivory); text-wrap: balance; }
+#movement-feedback, #local-weather, #performance, #drainage-readout {
+  display: block;
+  font-size: .84rem;
+  line-height: 1.4;
+  color: #f6ead1;
+  overflow-wrap: anywhere;
+}
+#movement-feedback { margin-top: 3px; }
+.survey { margin-top: 8px; font-size: .81rem; line-height: 1.45; color: #eae6da; }
+#biome { color: #f9d698; font-weight: 600; }
+#position { margin-left: 7px; }
+#local-weather { font-size: inherit; color: inherit; }
+#shrines { background: #141e1cca; border-radius: 2px; }
+.minimap { border: 1px solid var(--brass); border-radius: 1px; }
+.stage[data-view=god] .position { background: var(--wash); padding: 12px 16px; }
+.stage[data-view=god] .survey { margin-top: 0; }
+
+/* Moving compass with a fixed needle and a hollow gold landmark. */
+#compass {
+  position: absolute;
+  top: 13px;
+  width: min(31cqw, 408px);
+  height: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  mask-image: linear-gradient(to right, transparent, black 16% 84%, transparent);
+  overflow: hidden;
+  color: var(--ivory);
+  text-shadow: var(--shade);
+  pointer-events: none;
+}
+#compass::before, #compass::after {
+  content: "";
+  position: absolute;
+  top: 27px;
+  inset-inline: 0;
+  height: 1px;
+  background: #ffe2a6cf;
+}
+#compass::after {
+  inset-inline: calc(50% - 5px);
+  height: 8px;
+  background: #ffe7ad;
+  clip-path: polygon(0 0, 50% 100%, 100% 0);
+}
+#bearings {
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  display: flex;
+  align-items: baseline;
+  font: 1.32rem/1.1 var(--book);
+}
+#bearings > * { position: absolute; transform: translateX(-50%); text-align: center; font-weight: 400; }
+#bearings small { font: .75rem/1.9 "Segoe UI", system-ui, sans-serif; letter-spacing: .05em; }
+#bearings > *::after {
+  content: "";
+  position: absolute;
+  top: 21px;
+  left: 50%;
+  width: 1px;
+  height: 5px;
+  background: var(--ivory);
+  box-shadow: 17px 2px #f2dfb799, 34px 1px #f2dfb799, 53px 1px #f2dfb799, 70px 2px #f2dfb799;
+}
+#bearing-mark {
+  position: absolute;
+  top: 36px;
+  left: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  border: 2px solid #f8ca68;
+  background: #624419;
+  transform: rotate(45deg);
+}
+.stage:has(#postcard:not([hidden])) :is(#compass,.battle) { display: none; }
+
+/* One action rail. Cooldowns fill along each icon's bottom edge. */
+.battle {
+  position: absolute;
+  left: var(--gutter);
+  bottom: calc(var(--floor) + 39px);
+  display: flex;
+  align-items: start;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: none;
+}
+.battle-actions {
+  display: flex;
+  background: var(--wash);
+  border-block: 1px solid var(--edge);
+  pointer-events: auto;
+}
+.battle-actions button {
+  --hue: var(--brass);
+  position: relative;
+  background: none;
+  border: none;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  align-content: center;
+  column-gap: 8px;
+  text-align: left;
+  padding: 9px 13px 11px;
+  color: var(--ivory);
+  min-height: 56px;
+  max-width: 175px;
+}
+.battle-actions button + button { border-left: 1px solid #cbb28338; }
+.action-art, #fusion-glyph { grid-row: 1 / span 2; width: 25px; height: 25px; color: var(--hue); }
+.battle-actions small {
+  display: block;
+  text-transform: uppercase;
+  font: 600 .75rem/1.4 "Segoe UI",system-ui,sans-serif;
+  letter-spacing: .09em;
+  color: #e8d2a9;
+}
+.battle-actions strong { font: 1.16rem/1.1 var(--book); }
+#cast { --hue: #ffca88; }
+#slam { --hue: #c0dacf; }
+#dodge { --hue: #adcfe5; }
+.battle-actions :is(#cast,#slam,#dodge,#fusion)::after {
+  content: "";
+  position: absolute;
+  inset: auto 9px 1px;
+  height: 2px;
+  background: linear-gradient(90deg, var(--hue) var(--ready,100%), #585547 0);
+}
+#fusion { grid-template-columns: 29px auto; min-width: 136px; }
+.battle-actions #fusion::after { background: linear-gradient(90deg, var(--first),var(--second)) left / var(--charge,0%) 100% no-repeat; }
+#fusion canvas, #equipped-art canvas, #fusion-list canvas { flex-shrink:0; width:34px; height:34px; }
+#fusion canvas { width: 29px; height: 29px; }
+#fusion.charged small { color: var(--second); }
+#enemy, #combat-result {
+  font-size: .86rem;
+  color: #ffd1ae;
+  text-shadow: var(--shade);
+  background: linear-gradient(to right, var(--wash) 87%, transparent);
+  padding: 5px 30px 5px 9px;
+  max-width: min(460px, 44cqw);
+}
+#combat-result { color: var(--ivory); }
+.travel {
+  position: absolute;
+  inset: auto var(--gutter) var(--floor);
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+  pointer-events: none;
+}
+.travel > span { color: #f3e6cb; padding: 4px 2px; font-size: .86rem; text-shadow: var(--shade); }
+.travel .touch-hint, .travel .god-hint, .motion { display: none; }
+.stage[data-view=god] .travel :is(.keyboard-hint, .touch-hint) { display: none; }
+.stage[data-view=god] .travel .god-hint { display: block; }
+.travel > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 3px;
+  background: var(--wash);
+  border-block: 1px solid var(--edge);
+  pointer-events: auto;
+}
+.travel button, .motion button, #restore-interface {
+  border: none;
+  color: #f1eedf;
+  padding: 6px 9px;
+  white-space: nowrap;
+  background: transparent;
+  min-width: 34px;
+}
+.magnification { display: flex; gap: 2px; }
+.turn-art, .frame-icon { width: 19px; height: 19px; vertical-align: middle; color: var(--brass); }
+.travel #frontier, .travel #enter-site, .travel #claim-shrine { color: #ffdfa1; }
+#restore-interface { display: none; }
+body[data-scenic] main { height: 100dvh; }
+body[data-scenic] :is(.top,.hud,.travel,.motion,#compass,.battle,#disaster) { display: none; }
+body[data-scenic] #world { opacity: 0; }
+body[data-scenic] .stage::after { background: none; }
+body[data-scenic] #restore-interface {
+  display: block;
+  position: absolute;
+  right: 0;
+  top: 0;
+  background: var(--wash);
+  padding: 12px;
+  z-index: 2;
+}
+@media (pointer:fine) {
+  body[data-scenic] #restore-interface:not(:hover,:focus-visible) { opacity: 0; }
+}
+
+@media (max-width: 1040px) {
+  .top { padding-inline: 10px; gap: 6px; }
+  .views, .world-tools { gap: 3px; }
+  .top button, #journal-toggle { font-size: .88rem; padding: 6px 7px; }
+  .product { max-width: 135px; }
+  .identity { gap: 6px; }
+  .emblem { width: 26px; }
+}
+@media (max-width: 760px) {
+  .top { display: grid; grid-template-columns: 1fr auto; height: 83px; gap: 0; }
+  .top .views { grid-row: 2; grid-column: 1 / -1; justify-content: space-between; }
+  .top .brand { font-size: 1.56rem; }
+  .top .product { display: none; }
+  .emblem { height: 32px; }
+  main, body[data-journal] main { grid-template-columns: minmax(0,1fr); height: calc(100dvh - 83px); }
+  body[data-journal] .workbench {
+    position: fixed;
+    inset: 83px 0 0;
+    border: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    z-index: 3;
+  }
+}
+@media (max-width: 380px) {
+  .top { padding-inline: 6px; }
+  .top button, #journal-toggle { font-size: .81rem; padding-inline: 5px; }
+  .emblem { display: none; }
+}
+@container (max-width: 1030px) {
+  .battle-actions button { column-gap: 6px; padding-inline: 9px; }
+  .battle { bottom: calc(var(--floor) + 54px); }
+  .position { max-width: min(32cqw, 285px); }
+  #compass { width: 29cqw; }
+  .vitals { gap: 4px; }
+  #vitality { width: 78px; }
+}
+@container (max-width: 800px) {
+  .position { max-width: min(55cqw, 272px); }
+  .vitals { margin-bottom: 7px; }
+  #compass { width: 155px; }
+  #disaster { right: 9px; top: 100px; font-size: .78rem; max-width: 26cqw; }
+  .minimap { width: 109px; }
+  .travel { justify-content: flex-end; }
+  .travel > span, .stage[data-view=god] .travel .god-hint { display: none; }
+  .travel button { font-size: .88rem; padding: 6px; min-height: 36px; }
+  .battle-actions :is(#slam,#cast,#dodge) { display: block; text-align: center; min-width: 63px; }
+  :is(#slam,#cast,#dodge) .action-art { display: none; }
+}
+@container (max-width: 700px) {
+  #compass { left: auto; right: var(--gutter); transform: none; width: min(34cqw,166px); }
+  .stage:not([data-roaming]) .minimap { margin-top: 52px; }
+  #disaster { top: 145px; }
+  .heart, .crystal { width: 17px; }
+  .crystal { margin-left: 2px; }
+  #health, #shards, .survey, #movement-feedback { font-size: .8rem; }
+  #vitality { width: 59px; }
+  #objective-hud { font-size: 1.38rem; }
+  #performance { font-size: .73rem; }
+  .position { max-width: min(275px,calc(100cqw - min(34cqw,166px) - 2 * var(--gutter) - 10px)); }
+  .travel button { padding-inline: 5px; }
+  .travel button.perspective:not(#scenic) { font-size: 0; }
+}
+@media (pointer:coarse), (max-width: 760px) {
+  .stage { --gutter: 10px; --floor: max(7px,env(safe-area-inset-bottom)); }
+  .motion {
+    display: grid;
+    position: absolute;
+    left: var(--gutter);
+    bottom: calc(var(--floor) + var(--travel-height, 84px) + 10px);
+    grid-template-columns: repeat(3,clamp(35px,10.5cqw,48px));
+    gap: 2px;
+    touch-action: none;
+  }
+  .motion button {
+    display: grid;
+    place-items: center;
+    background: #0c1515c9;
+    border: 1px solid var(--edge);
+    color: var(--ivory);
+    padding: 0;
+    aspect-ratio: 1;
+  }
+  .motion button:first-child { grid-column: 2; }
+  .motion button:nth-child(2) { grid-column: 1; }
+  .motion [data-key=a] svg { transform: rotate(-90deg); }
+  .motion [data-key=s] svg { transform: rotate(180deg); }
+  .motion [data-key=d] svg { transform: rotate(90deg); }
+  .battle {
+    left: auto;
+    right: var(--gutter);
+    align-items: end;
+    bottom: calc(var(--floor) + var(--travel-height, 84px) + 10px);
+    max-width: calc(100% - clamp(136px,39cqw,178px));
+  }
+  .battle-actions {
+    width: min(245px,100%);
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0,1fr));
+    max-width: 100%;
+  }
+  .battle-actions button, .battle-actions :is(#cast,#slam,#dodge) {
+    padding: 5px 7px;
+    min-width: 0;
+    min-height: 42px;
+  }
+  .battle-actions #powers, .battle-actions #fusion {
+    grid-column: 1 / -1;
+    min-width: 0;
+    max-width: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    min-height: 37px;
+    overflow-wrap: anywhere;
+  }
+  #powers .action-art, #fusion canvas { width: 21px; height: 21px; }
+  .battle-actions small { font-size: .74rem; letter-spacing: .035em; }
+  .battle-actions strong { font-size: 1rem; }
+  #fusion small { display: inline; margin-right: 5px; }
+  #enemy, #combat-result { font-size: .78rem; padding: 5px; max-width: 100%; background:var(--wash); }
+  .travel { justify-content: flex-end; }
+  .travel > span { display: none; }
+  .travel button { min-width: 36px; min-height: 38px; }
+  .travel > div { padding: 1px; }
+  @container (min-width: 701px) and (max-width: 800px) {
+    .position { max-width: calc(50cqw - var(--gutter) - 90px); }
+  }
+}
+@container (max-width: 370px) {
+  #vitality { width: 46px; }
+  .vitals .heart, #powers .action-art { display: none; }
+  .travel button { min-width: 32px; padding-inline: 3px; }
+  .turn-art { width: 14px; }
+  #compass { width: 95px; }
+  .battle-actions button { padding-inline: 4px; }
+  .battle-actions strong { font-size: .94rem; }
+}
+@media (max-height: 510px) and (orientation: landscape) {
+  .top { display: flex; height: 42px; }
+  .top .brand { font-size: 1.3rem; }
+  .top :is(.emblem,.product) { display: none; }
+  .top button, #journal-toggle { font-size: .8rem; padding-inline: 4px; }
+  main, body[data-journal] main { height: calc(100dvh - 42px); }
+  body[data-journal] .workbench { top: 42px; }
+  .stage { --gutter: 8px; --floor: 5px; }
+  .survey, .travel .keyboard-hint { display: none; }
+  .stage[data-roaming] .survey { display:block; }
+  .stage[data-view=god] .survey { display: block; }
+  #compass { top: 6px; }
+  .vitals { margin-bottom: 4px; }
+  .motion, .battle { bottom: calc(var(--floor) + var(--travel-height, 42px) + 8px); }
+  .motion { grid-template-columns:repeat(3,39px); }
+  .travel { justify-content: flex-end; }
+  #objective-hud { font-size: 1.2rem; }
+  .stage .minimap { width: 90px; }
+  .battle-actions button, .battle-actions #powers, .battle-actions #fusion { min-height: 32px; padding-block: 3px; }
+  .battle-actions strong { font-size: .94rem; }
+  .battle-actions small { letter-spacing: .03em; }
+  #enemy, #combat-result { font-size: .76rem; max-width: 243px; }
+}
+@media (max-height: 510px) and (max-width: 655px) and (orientation: landscape) {
+  .top .identity { display: none; }
+  .views { flex: 1; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .top button, .battle-actions button, .travel button { transition: background-color .16s ease-out, color .16s ease-out; }
+}

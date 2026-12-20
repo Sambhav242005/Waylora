@@ -7,6 +7,7 @@
     <link rel="icon" href="../images/icons/favicon-32x32.png">
     <title>Waylore · The living world</title>
     <link rel="stylesheet" href="./style.css">
+    <link rel="stylesheet" href="./hud.css">
     <script type="module" src="./main.ts"></script>
   </head>
   <body>
@@ -18,7 +19,7 @@
     </div>
     <header class="top">
       <div class="identity">
-        <span class="emblem" aria-hidden="true"></span>
+        <svg class="emblem" aria-hidden="true" width="35" height="42" viewBox="0 0 36 44" fill="none" stroke="currentColor"><path d="M18 1 21 9 32 13 30 29 18 41 6 29 4 13 15 9Z"/><path d="m1 17 6 2 1 8 10 10 10-10 1-8 6-2M9 18l9-5 9 5M18 5v27M13 22l5-6 5 6-5 10Z"/><path d="M18 13l3 10-3 9-3-9Z" fill="currentColor"/></svg>
         <div><span class="brand">Waylore</span><span class="product" id="realm-name">The living world</span></div>
       </div>
       <div class="views" aria-label="View">
@@ -43,7 +44,21 @@
       <aside class="workbench" id="journal">
         <section class="exploration-panel">
           <h1>World journal</h1>
-          <label for="map-size">Map size · separate saves</label>
+          <div class="atlas-links expedition-links">
+            <button type="button" id="roam" class="secondary" title="Leave the roads and cross water">Roam from here · G</button>
+            <button type="button" id="landing" class="secondary" title="Travel to the first wilderness landing">Wild landing</button>
+            <button type="button" id="keep-landing" class="secondary">Visit a keep</button>
+            <button type="button" id="shore-landing" class="secondary">Visit a shore</button>
+            <button type="button" id="grove-landing" class="secondary">Forest clearing</button>
+            <button type="button" id="pass-landing" class="secondary">High pass</button>
+          </div>
+          <label for="graphics">3D graphics</label>
+          <select id="graphics">
+            <option value="high">High · full lighting and reflections</option>
+            <option value="balanced">Balanced · lighter effects</option>
+            <option value="fast">Fast · lower resolution</option>
+          </select>
+          <label for="map-size">Campaign size · separate saves</label>
           <select id="map-size" disabled></select>
           <div class="atlas-links">
             <button type="button" id="census-open" class="secondary" disabled>Settlement atlas</button>
@@ -52,7 +67,7 @@
           <section id="chapter" class="recipe" hidden>
             <div class="shop-heading">
               <h2>The rain seal</h2>
-              <button id="choices" class="secondary" type="button">Choice map</button>
+              <button id="choices" class="secondary" type="button">Story map · J</button>
             </div>
             <p id="chapter-goal"></p>
             <div class="simulation-actions">
@@ -87,12 +102,21 @@
             <button type="button" data-example="islands">Rainy islands</button>
             <button type="button" data-example="forge">Clockwork siege</button>
           </div>
+          <label for="landscape">Landscape</label>
+          <select id="landscape">
+            <option value="wild">Wildlands · terraces, ridges and groves</option>
+            <option value="original">Original terrain</option>
+          </select>
           <label for="seed">Seed</label>
           <div class="seed-row">
             <input id="seed" name="seed" type="number" min="0" max="999999999" step="1" value="31821" required>
             <button id="roll" class="secondary" type="button" aria-label="Choose a random seed">Randomize</button>
           </div>
-          <button id="generate" class="primary" type="submit">Generate with local AI</button>
+          <fieldset id="generation-actions">
+            <button id="generate" class="primary" type="submit">Generate with local AI</button>
+            <button id="seed-only" class="secondary" type="submit" formnovalidate>Generate from seed</button>
+            <small>Seed mode skips the story prompt and uses a preset.</small>
+          </fieldset>
           <p id="status" role="status" aria-live="polite"></p>
         </form>
         </details>
@@ -166,19 +190,27 @@
             <button class="secondary" id="tour-end">Exit tour</button>
           </div>
         </section>
+        <div id="compass" class="perspective" aria-hidden="true">
+          <div id="bearings"></div>
+          <i id="bearing-mark" hidden></i>
+        </div>
         <div class="hud">
           <div class="position">
             <div class="vitals on-foot">
+              <svg class="heart" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M14 25 4 13C-1 5 8 1 14 8c6-7 15-3 10 5ZM5 12h6l2-3 3 8 2-5h5"/></svg>
               <strong id="health">100 HP</strong>
               <meter id="vitality" min="0" max="100" value="100" aria-label="Health"></meter>
+              <svg class="crystal" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M14 2 22 10 14 26 6 10ZM14 2l3 8-3 16-3-16Z M6 10h16"/></svg>
               <span id="shards"></span>
             </div>
-            <strong id="biome">Loading terrain</strong>
-            <span id="position"></span>
-            <span id="local-weather"></span>
-            <span id="performance" hidden></span>
             <strong id="objective-hud"></strong>
             <span id="movement-feedback" aria-live="polite"></span>
+            <div class="survey">
+              <strong id="biome">Loading terrain</strong>
+              <span id="position"></span>
+              <span id="local-weather"></span>
+              <span id="performance" hidden></span>
+            </div>
             <button id="shrines" class="on-foot" type="button" title="Choose a shrine to track (H)" hidden>
               <kbd>H</kbd> Shrines <b id="shrine-count"></b>
             </button>
@@ -195,15 +227,19 @@
           <div id="combat-result" role="status" hidden></div>
           <div class="battle-actions">
             <button id="powers" type="button" title="Change powers and inspect nearby monsters (P)">
+              <svg class="action-art" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M14 7c-3-3-7-3-12-2v17c4-1 8-1 12 2 4-3 8-3 12-2V5c-5-1-9-1-12 2Zm0 0v17M6 10l2 3 2-3-2-2Zm11 0 5-1m-5 6 5-1m-5 5 5-1"/></svg>
               <small>Powers · P</small><strong id="loadout">Magic + Aura</strong>
             </button>
             <button id="cast" type="button" title="Sweep up close or cast at distant enemies (Space)">
+              <svg class="action-art" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M8 16 21 3l4-1-1 5-13 13M4 14l10 10M9 19l-5 5m-2-2 4 4M3 11c6-5 15-6 19-2 4 5 2 10-3 15"/></svg>
               <small>Space</small><strong id="attack-name">Sweep</strong>
             </button>
             <button id="slam" type="button" title="Strike the ground to stun nearby enemies (F)">
+              <svg class="action-art" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="m7 8 6-6 10 10-6 6ZM9 10 4 15l4 4 5-5M17 22l-2 3H3m17-6 4-1M20 22l4 3M9 6l10 10"/></svg>
               <small id="slam-key">F</small><strong>Slam</strong>
             </button>
             <button id="dodge" type="button" title="Dodge in your movement direction (Shift)">
+              <svg class="action-art" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M3 8h8l5 6-5 6H3m11-16 12 10-12 10 6-10ZM2 14h8"/></svg>
               <small id="dodge-key">Shift</small><strong>Dodge</strong>
             </button>
             <button id="fusion" type="button" title="Use your fusion art (X)">
@@ -213,13 +249,13 @@
           </div>
         </section>
         <div id="motion" class="motion" aria-label="Movement controls" hidden>
-          <button data-key="w" type="button" aria-label="Move forward">↑</button>
-          <button data-key="a" type="button" aria-label="Move left">←</button>
-          <button data-key="s" type="button" aria-label="Move back">↓</button>
-          <button data-key="d" type="button" aria-label="Move right">→</button>
+          <button data-key="w" type="button" aria-label="Move forward"><svg class="direction" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M14 23V5M5 14l9-9 9 9"/></svg></button>
+          <button data-key="a" type="button" aria-label="Move left"><svg class="direction" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M14 23V5M5 14l9-9 9 9"/></svg></button>
+          <button data-key="s" type="button" aria-label="Move back"><svg class="direction" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M14 23V5M5 14l9-9 9 9"/></svg></button>
+          <button data-key="d" type="button" aria-label="Move right"><svg class="direction" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M14 23V5M5 14l9-9 9 9"/></svg></button>
         </div>
         <div class="travel">
-          <span class="keyboard-hint">WASD · Move</span>
+          <span class="keyboard-hint">WASD · Move<span class="look-hint"> &nbsp; Drag · Look</span></span>
           <span class="touch-hint">Use arrows to move</span>
           <span class="god-hint">Drag to pan · Scroll to zoom</span>
           <div>
@@ -228,15 +264,20 @@
             <button id="claim-shrine" type="button" hidden>Claim blessing · E</button>
             <button id="follow" type="button" aria-pressed="false" hidden>Walk route</button>
             <button id="interact-map" type="button" hidden>Enter shop · E</button>
-            <button id="rotate-left" class="perspective" type="button" aria-label="Turn camera left (Q)">↶ Q</button>
-            <button id="rotate-right" class="perspective" type="button" aria-label="Turn camera right (R)">R ↷</button>
+            <button class="on-foot" id="frontier" type="button" title="Travel to the endless frontier · T">Frontier · T</button>
+            <button id="scenic" class="perspective" type="button" aria-label="Hide interface (V)" title="Hide interface · V"><svg class="frame-icon" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M3 10V4h6m10 0h6v6m0 8v6h-6M9 24H3v-6M6 14q8-10 16 0-8 10-16 0Zm10 0a2 2 0 1 0-4 0 2 2 0 0 0 4 0"/></svg></button>
+            <button id="rotate-left" class="perspective" type="button" aria-label="Turn camera left (Q)"><svg class="turn-art" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M4 6v7h7m-7 0a10 10 0 1 1 4 10"/></svg> Q</button>
+            <button id="rotate-right" class="perspective" type="button" aria-label="Turn camera right (R)">R <svg class="turn-art" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M24 6v7h-7m7 0a10 10 0 1 0-4 10"/></svg></button>
             <button id="camera" class="on-foot" type="button">2D</button>
-            <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
-            <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+            <span class="magnification">
+              <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+              <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+            </span>
             <button id="reset" type="button">On foot</button>
             <button id="fit-world" type="button" hidden>Fit world</button>
           </div>
         </div>
+        <button id="restore-interface" type="button" title="Restore interface · V" aria-label="Restore interface (V)"><svg class="frame-icon" aria-hidden="true" viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M9 4v6H3m22 0h-6V4M3 18h6v6m10 0v-6h6"/></svg> Restore</button>
       </section>
     </main>
     <dialog id="shrine-guide" aria-labelledby="shrine-title">
@@ -278,6 +319,8 @@
         <div id="fusion-list"></div>
       </section>
       <section id="creatures" hidden>
+        <div id="bestiary" aria-label="Bestiary"></div>
+        <h3>Nearby creatures</h3>
         <p>Choose a nearby creature to compare how your powers match up against it. Strong pairs deal 35% more damage. Resisted pairs deal 35% less.</p>
         <div id="creature-list"></div>
       </section>
@@ -311,29 +354,32 @@
     <dialog id="branches" aria-labelledby="branch-title">
       <div class="shop-heading"><h2 id="branch-title">The rain seal</h2><button id="close-branches" type="button" class="secondary">Close · Esc</button></div>
       <p id="branch-progress"></p>
+      <div id="branch-ledger"></div>
       <div class="branch-tree">
-        <div class="node" data-node="vault">Dungeon vault<span>Find the blue seal</span></div>
+        <button type="button" class="node" data-node="vault">Dungeon vault<span>Find the blue seal</span><small></small></button>
         <div class="fork">
           <div class="branch">
-            <div class="node" data-node="storm">Break the seal<span>The broken sky</span></div>
-            <small>80% heavier precipitation near the vault</small>
+            <button type="button" class="node" data-node="storm">Break the seal<span>The broken sky</span><small></small></button>
           </div>
           <div class="branch">
-            <div class="node" data-node="carried">Carry the seal<span>Return to the castle</span></div>
+            <button type="button" class="node" data-node="carried">Carry the seal<span>Return to the castle</span><small></small></button>
             <div class="fork">
               <div class="branch">
-                <div class="node" data-node="crown">Give it to the keeper<span>The dry crown</span></div>
-                <small>60% less precipitation near the keep</small>
+                <button type="button" class="node" data-node="crown">Give it to the keeper<span>The dry crown</span><small></small></button>
               </div>
               <div class="branch">
-                <div class="node" data-node="causeway">Spend three stones<span>The common road</span></div>
-                <small>45 cm more flood clearance on the trade road</small>
+                <button type="button" class="node" data-node="causeway">Spend three stones<span>The common road</span><small></small></button>
               </div>
             </div>
           </div>
         </div>
       </div>
-      <p>Gold marks your path. Each ending is permanent for this world. You can keep exploring afterward.</p>
+      <section id="branch-detail" aria-live="polite">
+        <h3 id="branch-heading"></h3>
+        <p id="branch-scene"></p>
+        <div id="branch-rule"></div>
+      </section>
+      <p class="branch-note">Select a scene to preview it. Make your choice in the world. Endings are permanent.</p>
     </dialog>
     <dialog id="shop" aria-labelledby="shop-title">
       <div class="shop-heading"><h2 id="shop-title"></h2><button id="close-shop" class="secondary" type="button" aria-label="Leave shop">Leave · Esc</button></div>

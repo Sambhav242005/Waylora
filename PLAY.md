@@ -4,19 +4,46 @@
 
 On this Windows workstation, double-click **Play Waylore.cmd**. It opens the world builder in your browser. If the launcher started the server, leave its window open while playing.
 
-The app starts on foot in **Explore**. Walk with WASD or the arrow keys, turn the camera with Q and R, and zoom with the wheel or the − and + buttons. Press E near a marked entrance. **2D** switches to the overhead camera without moving the player. The game also uses that camera if WebGL 2 is unavailable. **Whole world** fits the continent on screen. Choose **Explore** to return to the same position.
+The app starts on foot in **Explore**. Walk with WASD or the arrow keys, drag to look around, turn a quarter turn with Q or R, and zoom with the wheel or the − and + buttons. Press E near a marked entrance. **2D** switches to the overhead camera without moving the player. The game also uses that camera if WebGL 2 is unavailable. **Whole world** fits the continent on screen. Choose **Explore** to return to the same position.
 
-Open **Journal** for the clock, road guide, atlas, story choices and optional courier quest. **New world** opens the story prompt. Try **Clockwork siege** for a dry mountain citadel with hostile machines. Keep the seed and description to revisit a generated world. For the earlier large starter map use [original Alder Reach](http://127.0.0.1:8127/Fantasy-Map-Generator/waylore/?legacy=1). Classic retains the original starter layout.
+Open **Journal** for the clock, road guide, atlas, story choices and optional courier quest. **New world** opens the story prompt. Try **Clockwork siege** for a dry mountain citadel with hostile machines. Keep the seed, landscape, map size and description to revisit a generated world.
+
+**Wildlands** adds seeded ridges, terraces, meadows and groves before rivers and towns are placed. Select **Original terrain** to use the earlier generator. **Generate from seed** uses a preset selected by the seed and skips the description and local model. **Generate with local AI** uses your description. For the earlier large starter map use [original Alder Reach](http://127.0.0.1:8127/Fantasy-Map-Generator/waylore/?legacy=1). Classic retains the original starter layout.
+
+## Explore the endless frontier
+
+Press **T** to set out from a wilderness landing or resume your last expedition. Press **T** again to return to your campaign position. To set out directly from the campaign, press **G**. You can swim across deep water and walk past the charted coast. Both the 3D and overhead views follow you into new terrain.
+
+The world generates **128 × 128 tile chunks** as you travel. Each tile spans five metres. The number beside **Chunk** identifies the area you are in. Negative coordinates are west or north of the campaign origin. Revisiting the same coordinates in the same world restores the landscape, settlements and monster dens.
+
+- Choose **Journal → Visit a keep** to stand on the road into a fortified frontier village. The camera starts facing the gate and towers. Turn down a side street for a closer look at the houses.
+- Choose **Journal → Visit a shore** to find a bank overlooking water. Cross the water to see your wake, ripples and the opposite bank reflected in the surface.
+- Choose **Journal → Forest clearing** to walk between trees. Look toward the light at dawn to see the glow through the leaves. The shore and clearing are places in the current seed, so you can also reach them on foot.
+- Choose **Journal → High pass** for a view of steep rock faces and mountain ridges.
+- Choose **Journal → Wild landing** to return to the first wilderness landing. The compass points to a nearby village when one is in range.
+- Press **P → Creatures** to inspect all six species. Select one and use **Rotate** to see its attack from different angles. The list below the gallery shows nearby enemies.
+
+Frontier villages and keeps are outdoor landmarks. The rain seal story, enterable castle and vault, shrines, weather simulation and road planner belong to the campaign. **Whole world** and **God mode** show that continent. Your campaign and frontier positions are saved separately in this browser. Combat rewards travel with you.
+
+## Adjust the 3D view
+
+Open **Journal → 3D graphics** to change quality while playing. The browser remembers your last choice across worlds. Press **V** to hide the controls for a clear view. **V** or **Esc** brings them back.
+
+- **High** uses finer ground relief, denser grass, reflected scenery and the most detailed lighting. This is the desktop default.
+- **Balanced** lowers reflection and lighting resolution and reduces the number of grass blades and particles. This is the default on touch devices.
+- **Fast** reduces resolution and foliage, keeps moving water and soft shadows, and skips the extra reflection and lighting passes.
+
+The extra lighting pass adds contact shadows, sunlight through haze and one diffuse bounce from surfaces visible on screen. It needs a compatible WebGL 2 device and a supported canvas size. Water reflects the scene at sea level. Shallow floodwater on higher ground uses a wet surface shader. Small ground details are visual and leave movement, collision and saved elevations unchanged.
 
 ## Powers and creatures
 
 Press **P** to pause and inspect nearby creatures. Choose one or two powers. Choosing a third replaces the oldest and selecting an equipped power removes it if another remains.
 
-- **Space** swings a **Sweep** through nearby enemies in a forward arc of 2.4 tiles. With a more distant enemy in range the same button changes to **Cast**. With no target you can practice a sweep in the direction you face.
+- **Space** swings a **Sweep** through nearby enemies in a forward arc of 1.5 tiles. With a more distant enemy in range the same button changes to **Cast**. With no target you can practice a sweep in the direction you face.
 - **F** triggers **Slam**. A shockwave spreads out three tiles and stuns creatures it hits. Magic increases its reach to four tiles. Machines shorten its recovery, Aura grants protection, Alchemy drains health and Summoning adds a second pulse.
 - **Shift** dodges about two tiles in your movement direction. With no movement key held, you dodge forward. A red arrow beside you points toward the attacker. Dodge as it turns gold to avoid the strike. The protection lasts 0.36 seconds. Terrain still blocks you and disasters can still hurt you.
 
-The default view shows each tile at three times its previous width in both 3D and overhead exploration. Use the wheel or − and + for a wider view or a closer look. When you pass under the keep, the roof cuts away to show the courtyard. Press **E** at the marked entrance to explore the interior.
+In 3D, use the wheel or − and + to change your distance from the knight. Drag to aim the camera. Q and R return to a compass heading. A gold diamond beneath the compass marks a village or a tracked destination when it is ahead. Press **V** for a clear view, then **V** or **Esc** to restore the controls. Time and combat continue while the interface is hidden. When you pass under the keep, the roof cuts away to show the courtyard. Press **E** at the marked entrance to explore the interior.
 
 | Discipline | Effect | Strong against |
 | --- | --- | --- |
@@ -26,7 +53,7 @@ The default view shows each tile at three times its previous width in both 3D an
 | Alchemy | Restore health by draining an enemy | Magic |
 | Summoning | A companion follows up a successful cast | Alchemy |
 
-For example, Magic and Alchemy let you drain health from a distance. Monsters use the same matchups. Their parts matter too. Antlers increase detection range, talons increase speed, and shells grant extra health. Winning restores health and earns shards that strengthen your attacks. Losing costs up to one shard and gives you a short recovery period. Health, powers, shards and enemy wounds are saved locally per world. Patrols and short-lived effects restart when you reload.
+For example, Magic and Alchemy let you drain health from a distance. Monsters use the same matchups. The Ash Hound chases on foot, the Rime Hart spots you from farther away, and the Iron Tusker has heavy armour. The Mire Drake has long jaws, the Gravewing strikes quickly, and the Hollow Maul has a powerful close attack. Shrine Wardens are crowned variants. Winning restores health and earns shards that strengthen your attacks. Losing costs up to one shard and gives you a short recovery period. Health, powers, shards and enemy wounds are saved locally per world. Patrols and short-lived effects restart when you reload.
 
 ## Fusion arts
 
@@ -75,7 +102,7 @@ The **Local AI director** requests a forecast ahead of each 16-hour cycle. It co
 
 Choose **Inspect** on a warning to see its location. Orange ground marks an approaching disaster. Move away before a wildfire or landslide strikes. Active danger can hurt you and close roads. Fires dry the soil and landslides move topsoil downhill. The scar remains visible during recovery. Use **Explore** to return from inspection.
 
-**Map size** reloads the same country with a different amount of ground to cover. Large (918 × 612 tiles) is the default. Choose Classic (612 × 408 tiles) to resume an older save. The two sizes keep separate weather, travel and story progress. Bookmark the URL to return to your chosen size.
+**Campaign size** changes the dimensions of the mapped continent. Both sizes have an endless frontier. Large (918 × 612 tiles) is the default. Choose Classic (612 × 408 tiles) to resume an older save. The two sizes keep separate weather, travel and story progress. Bookmark the URL to return to your chosen size.
 
 Touch controls offer the same movement, camera and combat actions. Trees fade when they obscure the character. Buildings, steep ground and deep water block movement.
 
@@ -100,9 +127,9 @@ With the side quest off, choose a destination in **Road guide**. After landmarks
 On worlds with a connected pair of towns, the castle and dungeon share a trade road. The cart travels on its own each hour and waits at floodwater. Look for cultivated fields on flat ground near town roads. Their furrows change colour with soil moisture.
 
 1. Leave the courier quest off. Choose **Find dungeon** to mark the route. Walk yourself or press **Walk route**. Movement keys interrupt the walk. The guide recalculates as conditions change and stops you if the road closes.
-2. At the entrance press **E** or **Enter dungeon**. Walk with WASD or arrows, or click or tap a floor tile. Walk to gold deposits to mine up to three stones. Approach the blue seal to choose its fate. Leave with **Esc**. The world clock pauses inside buildings and while the choice map is open.
+2. At the entrance press **E** or **Enter dungeon**. Walk with WASD or arrows, or click or tap a floor tile. Walk to gold deposits to mine up to three stones. Approach the blue seal to choose its fate. Leave with **Esc**. The world clock pauses inside buildings and while the story map is open.
 3. On a road, press **B** or **Raise road** to place one stone underfoot. Use the same control on that block to reclaim it. Each block adds 45 cm of flood clearance to its tile. Deep water can still close it.
-4. Open **Choice map** to see the branches. Break the seal in the dungeon, or carry it to the castle and walk to the red throne. The raised causeway requires all three stones in your pack.
+4. Press **J** in Explore or open **Journal → Story map**. Gold marks your path. Select any scene to read its consequences without committing. Break the seal in the dungeon, or carry it to the castle and walk to the red throne. The raised causeway requires all three stones in your pack.
 
 | Ending | Lasting effect |
 | --- | --- |

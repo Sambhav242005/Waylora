@@ -11,7 +11,7 @@ const lift = (t: number) => 4 * t * (1 - t);
 type Point = { x: number; z: number };
 
 // One choreography for both cameras. Heights here are relative to the ground.
-function particles(box: Block, burst: FusionBurst) {
+function particles(box: Block, burst: FusionBurst, unbounded = false) {
   const { art, time, duration, targets } = burst;
   if (time <= 0 || duration <= 0 || !targets.length) return;
   const t = clamp(1 - time / duration);
@@ -21,7 +21,8 @@ function particles(box: Block, burst: FusionBurst) {
   const accent = POWER_INFO[art.powers[1]].color;
   const first = targets[0];
   const block: Block = (x, y, z, w, h, d, color, pitch = 0, roll = 0) => {
-    if (inside(x, z) && Math.min(w, h, d) > 0) box(x, y, z, w * fade, h * fade, d * fade, color, pitch, roll);
+    if ((unbounded || inside(x, z)) && Math.min(w, h, d) > 0)
+      box(x, y, z, w * fade, h * fade, d * fade, color, pitch, roll);
   };
   const spark = (x: number, y: number, z: number, size: number, color: string) =>
     block(x, y, z, size, size, size, color, spin, spin * 0.5);
@@ -277,10 +278,16 @@ function particles(box: Block, burst: FusionBurst) {
   }
 }
 
-export function fusionEffects(box: Block, burst: FusionBurst, levels: Float32Array) {
+export function fusionEffects(
+  box: Block,
+  burst: FusionBurst,
+  levels: Float32Array | ((x: number, z: number) => number)
+) {
   particles(
-    (x, y, z, w, h, d, color, pitch, roll) => box(x, levels[cellAt(x, z)] + y, z, w, h, d, color, pitch, roll),
-    burst
+    (x, y, z, w, h, d, color, pitch, roll) =>
+      box(x, (typeof levels === "function" ? levels(x, z) : levels[cellAt(x, z)]) + y, z, w, h, d, color, pitch, roll),
+    burst,
+    typeof levels === "function"
   );
 }
 

@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { attackEffects, strikeCue } from "./effects";
 import { type Encounters, MELEE_RANGE, type Wave, waveRadius } from "./encounters";
 import type { Block } from "./figures";
-import { cameraRig, FOOT_DISTANCE, FOOT_PIXELS, face, stride, worldMotion } from "./scale";
+import { cameraRig, clearSlope, FOOT_DISTANCE, FOOT_PIXELS, face, stride, worldMotion } from "./scale";
 import { COLUMNS, ROWS } from "./terrain";
 
 function tileWidth(distance: number) {
@@ -20,6 +20,13 @@ it("triples the projected width of the tile underfoot in both cameras", () => {
   expect(FOOT_PIXELS).toBe(27);
 });
 
+it("lifts the camera over a terrace while leaving flat terrain unchanged", () => {
+  expect(clearSlope(5, 0.7, 3, () => 0)).toBe(0);
+  const lift = clearSlope(5, 0.7, 3, d => (d >= 2 ? 2 : 0));
+  expect(0.7 + (3 + lift - 0.7) * 0.4).toBeCloseTo(2.22);
+  expect(clearSlope(5, 0.7, 3, () => 40)).toBeCloseTo(5.75);
+});
+
 it("keeps walking distance independent of frame rate and takes the short turn across north", () => {
   expect(stride(0.4) + stride(0.8)).toBeCloseTo(stride(1.2));
   expect(stride(0)).toBe(0);
@@ -33,6 +40,12 @@ it("rotates walk and dodge inputs together for each quarter turn", () => {
   expect(worldMotion(1, 1, -1)).toEqual({ forwards: -1, sideways: 1 });
 });
 
+it("moves along the free camera's heading without changing speed", () => {
+  const { forwards, sideways } = worldMotion(1, 0, 0.5);
+  expect(forwards).toBeCloseTo(Math.SQRT1_2);
+  expect(sideways).toBeCloseTo(-Math.SQRT1_2);
+  expect(Math.hypot(forwards, sideways)).toBeCloseTo(1);
+});
 it("keeps incoming attacks on the right side of the screen as the camera turns and signals the dodge window", () => {
   const behind = strikeCue(0, 3, 0, 0.6);
   expect(behind.y).toBeGreaterThan(0);
