@@ -1,3 +1,4 @@
+import { regionAt, regions, sea } from "./blueprint";
 import { type Frontier, type Land, type Place, plot, scatter } from "./frontier";
 import { frontage } from "./scenery";
 import { COLUMNS, cellAt, inside } from "./terrain";
@@ -28,7 +29,7 @@ function crown(c: Ink, kind: number, seed: number) {
   c.fill();
 }
 
-function cottage(c: Ink, n: number, angle: number, detached: boolean) {
+function cottage(c: Ink, n: number, angle: number, detached: boolean, color?: string) {
   const { width: w, depth: d } = plot(n, detached);
   c.fillStyle = "#29291f60";
   const across = Math.abs(Math.sin(angle)) > 0.5;
@@ -39,7 +40,7 @@ function cottage(c: Ink, n: number, angle: number, detached: boolean) {
   const roof = c.createLinearGradient(-w / 2, 0, w / 2, 0);
   const slate = n > 0.37;
   roof.addColorStop(0, slate ? "#596670" : "#834937");
-  roof.addColorStop(0.49, slate ? "#99a3a0" : "#d28a61");
+  roof.addColorStop(0.49, color ?? (slate ? "#99a3a0" : "#d28a61"));
   roof.addColorStop(0.51, slate ? "#4e555b" : "#763b2c");
   roof.addColorStop(1, slate ? "#34393c" : "#633926");
   c.fillStyle = roof;
@@ -99,8 +100,12 @@ function stronghold(c: Ink) {
   for (const sign of [-1, 1]) c.fillRect(sign * 0.9 - 0.11, -1.2, 0.22, 1.37);
 }
 
-function shade(land: Land, slope: number, n: number) {
-  const base = land.water && !land.road ? 0x487a84 : (palette[land.biome] ?? palette[4]);
+function shade(land: Land, slope: number, n: number, surface?: string) {
+  const base = surface
+    ? Number.parseInt(surface.slice(1), 16)
+    : land.water && !land.road
+      ? 0x487a84
+      : (palette[land.biome] ?? palette[4]);
   const brightness = land.water ? 14 * Math.max(-2, land.height) : Math.min(34, Math.max(-42, slope * 49)) + n * 16 - 9;
   return [(base >> 16) + brightness, ((base >> 8) & 255) + brightness, (base & 255) + brightness] as const;
 }
@@ -153,7 +158,14 @@ export class Survey {
         const east = field.at(x + 1, z),
           south = field.at(x, z + 1);
         const n = scatter(x, z, seed);
-        const rgb = shade(land, east.height + south.height - land.height * 2, n);
+        const plan = field.terrain.blueprint;
+        const r = plan && regionAt(plan, x, z);
+        const rgb = shade(
+          land,
+          east.height + south.height - land.height * 2,
+          n,
+          plan && r ? (land.water ? sea(plan, r) : regions[r].ground) : undefined
+        );
         const p = (b * cols + a) * 4;
         surface.data[p] = rgb[0];
         surface.data[p + 1] = rgb[1];
@@ -209,9 +221,12 @@ export class Survey {
     for (const { a, b, land, n, i } of features) {
       c.save();
       c.translate(a + 0.5, b + 0.5);
+      const blueprint = field.terrain.blueprint;
+      const style = blueprint && regions[regionAt(blueprint, this.x + a, this.z + b)];
       if (land.keep) stronghold(c);
-      else if (land.dwelling !== undefined) cottage(c, n, land.dwelling, true);
-      else if (i >= 0 && field.terrain.buildings[i]) cottage(c, n, frontage(i, field.terrain.roads, COLUMNS, n), false);
+      else if (land.dwelling !== undefined) cottage(c, n, land.dwelling, true, style?.roof);
+      else if (i >= 0 && field.terrain.buildings[i])
+        cottage(c, n, frontage(i, field.terrain.roads, COLUMNS, n), false, style?.roof);
       else if (land.ruin) {
         this.ruins.push({ x: this.x + a + 0.5, z: this.z + b + 0.5 });
         c.beginPath();

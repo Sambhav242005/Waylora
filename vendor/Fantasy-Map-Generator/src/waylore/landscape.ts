@@ -18,6 +18,7 @@ import {
   Vector3
 } from "three";
 import { art } from "./art";
+import { type Region, regionAt, regionWeight } from "./blueprint";
 import { CHUNK, chunkKey, type Frontier, scatter } from "./frontier";
 import { type Detail, turbulence } from "./patterns";
 import type { WorldSimulation } from "./simulation";
@@ -49,13 +50,13 @@ export class Materials {
 function displaced(shader: string) {
   // Patch borders always share their base heights. Relief fades out
   // before the lowest subdivision boundary or the traveller's feet.
-  return `attribute vec4 cover;
+  return `attribute vec4 cover; attribute vec4 regionTone; varying vec4 vRegion;
       varying vec4 vCover; varying vec3 toFeet; varying float relief;
       varying float altitude; varying vec3 landSlope; uniform vec3 feet;
       ${shader.replace(
         "#include <displacementmap_vertex>",
         `
-        vCover=cover; landSlope=normal;
+        vCover=cover; vRegion=regionTone; landSlope=normal;
         toFeet=(modelMatrix*vec4(position,1.)).xyz-feet;
         float reach=length(toFeet.xz);
         float fade=smoothstep(.12,.42,reach)*(1.-smoothstep(5.,9.,reach));
@@ -87,7 +88,7 @@ function soil(maps: Materials, clock: { value: number }, feet: Vector3) {
     });
     s.vertexShader = displaced(s.vertexShader);
     s.fragmentShader = `
-      varying vec4 vCover; varying vec3 toFeet; varying float relief,altitude; varying vec3 landSlope;
+      varying vec4 vRegion; varying vec4 vCover; varying vec3 toFeet; varying float relief,altitude; varying vec3 landSlope;
       uniform sampler2D grassTex,cragTex,cragNormals,surfaceNoise;
       uniform float worldSeconds;
     ${s.fragmentShader
@@ -123,7 +124,7 @@ function soil(maps: Materials, clock: { value: number }, feet: Vector3) {
         float wet=smoothstep(.26,.68,vCover.w);
         float bank=1.-smoothstep(.012,.105,altitude+edge*.11);
         vec3 turf=mix(meadow*vec3(1.06,1.21,.81),path*.9,.20);
-        turf=mix(turf,turf*vec3(1.48,1.11,.69),max(0.,vCover.z));
+        turf=mix(turf,turf*vec3(1.48,1.11,.69),clamp(vCover.z,0.,1.));
         vec3 snow=vec3(.59,.68,.77)*(.56+path.r+.24*mask.g+fleck.g*.33);
         // Height-biased four-way splat. Normalize the weights so that
         // crossing sand, scree and melting snow doesn't brighten a ridge.
@@ -131,6 +132,10 @@ function soil(maps: Materials, clock: { value: number }, feet: Vector3) {
         weights*=vec4(.75+turf.g,.74+path.g,.72+crag.r*1.84,.8+fleck.r*.4);
         weights/=max(.001,dot(weights,vec4(1.)));
         vec3 surface=mat4x3(turf,path*vec3(.97,.89,.78),crag,snow)*weights;
+        float luminance=dot(surface,vec3(.26,.62,.12));
+        surface=mix(surface,luminance*vRegion.rgb,vRegion.a);
+        // Snow packs down on travelled paths.
+        surface*=1.-.30*dirt*max(0.,-vCover.z)*vRegion.a;
         surface*=.79+mask.r*.37+fleck.g*.14+relief*.83;
         surface*=mix(vec3(1.),vec3(.48,.56,.58),bank);
         float contact=smoothstep(.0,.17,length(toFeet*vec3(1.,.4,.82)));
@@ -164,7 +169,20 @@ function soil(maps: Materials, clock: { value: number }, feet: Vector3) {
 // A single chunk can cover hundreds of metres. Stream its sixteen render
 // patches independently so crossing a boundary never rebuilds all 16,384 cells.
 const PATCH = CHUNK / 4;
+const tones: Record<Region, number[]> = {
+  winter: [0.84, 1, 1.22, 0.6],
+  dunes: [2.35, 1.44, 0.58, 0.94],
+  lagoon: [0.78, 1.49, 0.52, 0.63],
+  basalt: [0.43, 0.34, 0.36, 0.93],
+  haunted: [0.64, 0.62, 0.48, 0.89],
+  crystal: [1.18, 0.88, 1.9, 0.94],
+  pasture: [1.04, 1.34, 0.69, 0.36],
+  woodland: [0.72, 1.2, 0.76, 0.4],
+  marsh: [0.83, 1.05, 0.64, 0.55]
+};
 export function patchGeometry(field: Frontier, a: number, b: number, span = CHUNK) {
+  const plan = field.terrain.blueprint;
+  const colors = new Float32Array((span + 1) ** 2 * 4);
   const positions: number[] = [],
     uv: number[] = [],
     normals: number[] = [],
@@ -175,6 +193,13 @@ export function patchGeometry(field: Frontier, a: number, b: number, span = CHUN
       const x = a * span + i,
         z = b * span + j;
       const cell = field.at(x, z);
+      if (plan) {
+        const t = regionWeight(plan, x, z);
+        const left = tones[plan.secondary],
+          right = tones[plan.primary];
+        const offset = (j * (span + 1) + i) * 4;
+        for (let c = 0; c < 4; c++) colors[offset + c] = left[c] + t * (right[c] - left[c]);
+      }
       positions.push(i + 0.5, cell.height, j + 0.5);
       // Wrap only at whole repeat periods, including both secondary octaves.
       uv.push(((a % 100) * span + i) / 2, -((b % 100) * span + j) / 2);
@@ -194,6 +219,7 @@ export function patchGeometry(field: Frontier, a: number, b: number, span = CHUN
   geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
   geometry.setAttribute("uv", new Float32BufferAttribute(uv, 2));
   geometry.setAttribute("normal", new Float32BufferAttribute(normals, 3));
+  geometry.setAttribute("regionTone", new BufferAttribute(colors, 4));
   geometry.setAttribute("cover", new Float32BufferAttribute(new Float32Array((positions.length / 3) * 4), 4));
   geometry.setIndex(index);
   return geometry;
@@ -324,7 +350,11 @@ function climate(
         k = j * (span + 1) + i;
       const native = inside(x, z),
         tile = cellAt(x, z);
-      const snow = (cell.biome === 11 && (native || cell.height <= 16)) || (native && world.state.snow[tile] > 0.004);
+      const region = field.terrain.blueprint && regionAt(field.terrain.blueprint, x, z);
+      const snow =
+        region === "winter" ||
+        (cell.biome === 11 && (native || cell.height <= 16)) ||
+        (native && world.state.snow[tile] > 0.004);
       const dry = cell.biome === 1 || cell.biome === 2 || cell.biome === 3;
       const stone = cell.biome === 10 || cell.height > 13 ? 0.8 : (1 - normal.getY(k)) * 2.8;
       const wet =

@@ -8,6 +8,55 @@ async function settle(page: Page) {
   });
 }
 
+test("Waylore waits for a choice before applying an offline blueprint", async ({ page }) => {
+  test.setTimeout(140000);
+  const description = "A desert kingdom with flying trains";
+  let attempts = 0;
+  await page.route("**/waylore/world", async route => {
+    const input = route.request().postDataJSON();
+    expect(input).toEqual({ description, seed: 31821 });
+    attempts++;
+    await route.fulfill({
+      json: {
+        seed: input.seed,
+        title: "Dawn Sands",
+        source: "offline",
+        reason: "An inland basin.",
+        direction: { layout: "market", threat: "low", dominant: "Magic", hazard: "wildfire" },
+        controls: { template: "taklamakan", relief: 0.3, precipitation: 55, equator: 37, pole: 10 },
+        blueprint: {
+          version: 1, primary: "dunes", secondary: "dunes", axis: "uniform",
+          land: 0.7, relief: 0.3, rain: 55, trees: "sparse", roofs: "flat", water: "regional",
+          atmosphere: "clear", notes: ["Flying transport is unavailable."]
+        }
+      }
+    });
+  });
+  await page.goto("/Fantasy-Map-Generator/waylore/?flat=1", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("#position")).toHaveText(/^\d+, \d+$/, { timeout: 80000 });
+  const name = page.locator("#world-name");
+  const original = await name.textContent();
+  await page.locator("#builder-open").click();
+  await page.locator("#director").uncheck();
+  await page.locator("#description").fill(description);
+  await page.locator("#generate").click();
+  await expect(page.locator("#use-offline")).toBeVisible();
+  await expect(name).toHaveText(original!);
+  await expect(page.locator("#description")).toHaveValue(description);
+  await expect(page.locator("#seed")).toHaveValue("31821");
+  await page.getByRole("button", { name: "Retry AI" }).click();
+  await expect(page.locator("#use-offline")).toBeVisible();
+  expect(attempts).toBe(2);
+  await page.locator("#use-offline").click();
+  await expect(name).toHaveText("Dawn Sands", { timeout: 40000 });
+  await expect(page.locator("#direction")).toContainText("Offline story rules");
+  await expect(page.locator("#reason")).toContainText("Flying transport is unavailable.");
+  await expect(page.locator("#generate")).toBeEnabled();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(name).toHaveText("Dawn Sands", { timeout: 40000 });
+  expect(attempts).toBe(2);
+});
+
 async function expectPausedScene(page: Page) {
   const draws = await page.locator("canvas.vista").evaluate(async canvas => {
     const gl = (canvas as HTMLCanvasElement).getContext("webgl2")!;

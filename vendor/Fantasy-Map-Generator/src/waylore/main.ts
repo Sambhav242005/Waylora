@@ -1,6 +1,7 @@
 import type { WayloreControls } from "@/services/waylore-generation";
 import { loadVistaAssets } from "./art";
 import { censusDialog, setupAtlas, stopTour, updateTour } from "./atlas";
+import { type Blueprint, regionAt, regionNames, sea, validBlueprint, visualSummary } from "./blueprint";
 import { branches, enterHall, hallDialog, updateChapter } from "./chapter";
 import { Combat } from "./combat";
 import { Compass } from "./compass";
@@ -19,9 +20,11 @@ import {
   reachableStops,
   roadStops
 } from "./journey";
+import type { Lore } from "./legends";
 import { chooseDetail, defaultDetail } from "./patterns";
 import { PhotoPanel } from "./photo-panel";
 import { FrameMeter, MovementKeys, PlayClock } from "./play-loop";
+import { QuestPanel, questDialog } from "./quest-panel";
 import { nearby, type RealmAction, type Site } from "./realm";
 import type { Shrine } from "./sanctuaries";
 import { storyHash } from "./save-store";
@@ -50,8 +53,11 @@ import {
 import { bearing, distance as distanceToSite, REACH } from "./trail-book";
 import { mapDialog, TrailMap } from "./trail-map";
 import { WorldClock } from "./weather";
+import { WorldQuests } from "./world-quests";
 
 interface Design {
+  lore?: Lore;
+  blueprint?: Blueprint;
   title: string;
   seed: number;
   controls: WayloreControls;
@@ -136,6 +142,7 @@ let simulation: WorldSimulation | undefined;
 let combat: Combat | undefined;
 let shrineGuide: ShrineGuide | undefined;
 let trailMap: TrailMap | undefined;
+let questPanel: QuestPanel | undefined;
 let director: WorldDirector | undefined;
 const directorSwitch = $<HTMLInputElement>("director");
 const journalButton = $("journal-toggle");
@@ -206,6 +213,7 @@ window.addEventListener("pagehide", event => {
 const builder = document.querySelector<HTMLDetailsElement>(".builder-panel")!;
 const designForm = $<HTMLFormElement>("design");
 function resetControls() {
+  questPanel?.quests.stopWalking();
   keys.clear();
   playClock.reset();
   explorer?.stop();
@@ -269,8 +277,8 @@ function cameraControls() {
   canvas.setAttribute(
     "aria-label",
     mode === "3d"
-      ? "3D landscape. WASD to move, drag to look, Q or R to turn, Space to attack, F to slam, Shift to dodge, X for fusion, P for powers, H for shrines, V to hide or show the interface, K for photo mode."
-      : "Overhead map. Move with WASD or arrow keys."
+      ? "3D landscape. WASD to move, drag to look, Q or R to turn, Space to attack, F to slam, Shift to dodge, X for fusion, P for powers, H for shrines, L for world quests, V to hide or show the interface, K for photo mode."
+      : "Overhead map. Move with WASD or arrow keys. L for world quests."
   );
 }
 $("camera").onclick = () => {
@@ -278,7 +286,7 @@ $("camera").onclick = () => {
   cameraControls();
   canvas.focus({ preventScroll: true });
 };
-function travel(fromHere = false, landing?: "wild" | "keep" | "shore" | "grove" | "pass") {
+function travel(fromHere = false, landing?: "wild" | "camp" | "keep" | "shore" | "grove" | "pass") {
   if (!explorer || busy || view !== "explore" || saveConflict) return;
   resetControls();
   followRoad(false);
@@ -289,7 +297,9 @@ function travel(fromHere = false, landing?: "wild" | "keep" | "shore" | "grove" 
         ? trip.field.keepApproach()
         : landing === "wild"
           ? trip.field.landing()
-          : trip.field.viewpoint(landing)
+          : landing === "camp"
+            ? questPanel?.quests.campApproach()
+            : trip.field.viewpoint(landing)
     );
     explorer.resetView(
       landing === "keep"
@@ -317,6 +327,36 @@ $("keep-landing").onclick = () => travel(false, "keep");
 $("shore-landing").onclick = () => travel(false, "shore");
 $("grove-landing").onclick = () => travel(false, "grove");
 $("pass-landing").onclick = () => travel(false, "pass");
+function dangerAt(p: { x: number; z: number }) {
+  return !!combat?.encounters.monsters.some(
+    m => m.hp && (m.mode === "chase" || m.mode === "strike") && Math.hypot(m.x - p.x, m.z - p.z) < 10
+  );
+}
+$("quest-walk").onclick = () => {
+  const q = questPanel?.quests;
+  if (!q?.trip.location || playPaused() || dangerAt(q.trip.location)) return;
+  const start = !q.walking;
+  resetControls();
+  followRoad(false);
+  if (start) {
+    q.startWalking();
+    explorer?.faceQuest();
+  }
+  canvas.focus({ preventScroll: true });
+};
+function openQuests() {
+  if (!explorer || !questPanel || view !== "explore" || busy || !loading.hidden || saveConflict) return;
+  resetControls();
+  followRoad(false);
+  if (document.body.hasAttribute("data-scenic")) scenic(false);
+  toggleJournal(false);
+  questPanel.open();
+}
+$("quest-open").onclick = $("journal-quests").onclick = openQuests;
+questDialog.addEventListener("close", () => {
+  resetControls();
+  canvas.focus({ preventScroll: true });
+});
 function openTrailMap(read = false) {
   const trip = explorer?.expedition;
   if (!explorer || !trip?.location || !trailMap || view !== "explore" || busy || saveConflict) return;
@@ -330,6 +370,7 @@ $("open-map").onclick = () => openTrailMap();
 window.addEventListener("resize", () => trailMap?.resize());
 $("read-stone").onclick = () => openTrailMap(true);
 mapDialog.addEventListener("close", () => {
+  questPanel?.summary();
   resetControls();
   canvas.focus({ preventScroll: true });
 });
@@ -349,6 +390,7 @@ $("powers").onclick = () => {
 function combatMove(action: CombatAction) {
   if (!explorer || !combat || view !== "explore" || playPaused()) return;
   followRoad(false);
+  questPanel?.quests.stopWalking();
   if (action === "fusion" && !combat.encounters.fusion) {
     resetControls();
     combat.guide(explorer.combatPosition(), true);
@@ -494,12 +536,15 @@ function drawMinimap(terrain: Terrain): void {
     for (let x = 0; x < minimap.width; x++) {
       const i =
         Math.floor(((z + 0.5) * ROWS) / minimap.height) * COLUMNS + Math.floor(((x + 0.5) * COLUMNS) / minimap.width);
+      const plan = terrain.blueprint;
       context.fillStyle =
-        terrain.water[i] === 1
-          ? "#4b8198"
-          : terrain.water[i] === 2 && !terrain.roads[i]
-            ? riverColor
-            : landColor(terrain, i);
+        plan && terrain.water[i] && !terrain.roads[i]
+          ? sea(plan, regionAt(plan, i % COLUMNS, Math.floor(i / COLUMNS)))
+          : terrain.water[i] === 1
+            ? "#4b8198"
+            : terrain.water[i] === 2 && !terrain.roads[i]
+              ? riverColor
+              : landColor(terrain, i);
       context.fillRect(x, z, 1, 1);
     }
   }
@@ -518,7 +563,7 @@ function showDesign(design: Design): void {
   const dir = design.direction ?? defaultDirection(design.seed);
   $("direction").textContent =
     `${source} · ${design.wildlands ? "Wildlands" : "Original terrain"} · ${design.direction ? dir.layout : "original"} streets · ${dir.dominant} · ${dir.threat} threat · ${dir.hazard} risk`;
-  $("reason").textContent = design.reason;
+  $("reason").textContent = design.blueprint ? `${visualSummary(design.blueprint)} · ${design.reason}` : design.reason;
   $("template").textContent = names[design.controls.template] ?? design.controls.template;
   $("relief").textContent = design.controls.relief.toFixed(2);
   $("precipitation").textContent = String(design.controls.precipitation);
@@ -655,12 +700,7 @@ function updateRoadGuide(): void {
   const { x, z } = explorer.position();
   const start = cellAt(x, z);
   const walking = $<HTMLButtonElement>("follow");
-  const danger = Boolean(
-    trail &&
-      combat?.encounters.monsters.some(
-        m => m.hp && (m.mode === "chase" || m.mode === "strike") && Math.hypot(m.x - x, m.z - z) < 10
-      )
-  );
+  const danger = !!trail && dangerAt({ x, z });
   if (walking.disabled !== danger) {
     walking.disabled = danger;
     followRoad(false);
@@ -713,6 +753,7 @@ function updateJourneyHud(): void {
   const trip = explorer?.expedition,
     p = trip?.location;
   const roaming = Boolean(p) && view === "explore";
+  questPanel?.hud(busy || !loading.hidden || saveConflict, !!p && dangerAt(p));
   const input = touch.matches ? "touch" : "keyboard";
   if (stage.hasAttribute("data-roaming") !== roaming || stage.dataset.input !== input) {
     stage.toggleAttribute("data-roaming", roaming);
@@ -723,7 +764,9 @@ function updateJourneyHud(): void {
   }
   if (p && trip && roaming && explorer) {
     const water = trip.field.height(p.x, p.z) < 0;
-    const label = water ? "Swimming" : (trip.field.at(p.x, p.z).village ?? "Free exploration");
+    const quests = questPanel?.quests;
+    const goal = quests?.entries[quests.tracking]?.current;
+    const label = goal?.goal ?? (water ? "Swimming" : (trip.field.at(p.x, p.z).village ?? "Free exploration"));
     const { book } = trip;
     const arch = book.readable(p);
     const town = trip.field.signpost(p.x, p.z);
@@ -743,7 +786,9 @@ function updateJourneyHud(): void {
       compass.point(town.x - p.x, town.z - p.z);
       description = `${town.name + (town.keep ? " Keep" : "")} · ${bearing(p, town)}${touch.matches ? "" : " · T to return"}`;
     }
-    if (arch) description = "An inscription beneath the arch";
+    if (goal && quests?.ready)
+      description = touch.matches ? "Tap the gold action below." : "Press E to continue the quest.";
+    else if (arch && !goal) description = "An inscription beneath the arch";
     if ($("objective-hud").textContent !== label) $("objective-hud").textContent = label;
     if ($("movement-feedback").textContent !== description) $("movement-feedback").textContent = description;
     return;
@@ -1020,7 +1065,7 @@ function setView(next: View): void {
     "aria-label",
     next === "god"
       ? "God mode. Drag or use arrow keys to pan, and scroll to zoom."
-      : "WASD to move, Space to attack, F to slam, Shift to dodge, X for fusion, P for powers and H for shrines."
+      : "WASD to move, Space to attack, F to slam, Shift to dodge, X for fusion, P for powers, H for shrines and L for world quests."
   );
   if (frame) frame.inert = next !== "atlas";
   for (const name of ["explore", "god", "atlas"]) {
@@ -1046,7 +1091,7 @@ async function loadWorld(design: Design): Promise<void> {
   try {
     const native = await waitForMap(candidate, design.seed);
     const direction = design.direction ?? defaultDirection(design.seed);
-    const terrain = sampleNativeWorld(native, true, design.direction, design.wildlands === true);
+    const terrain = sampleNativeWorld(native, true, design.direction, design.wildlands === true, design.blueprint);
     const hash = await nativeWorldHash(native);
     const audit = await terrainAudit(terrain, hash);
     const crossing = terrain.valley?.crossingPath ?? [];
@@ -1092,7 +1137,10 @@ async function loadWorld(design: Design): Promise<void> {
       journey,
       destination: journey?.destination.name ?? destination?.name ?? "the next settlement"
     });
-    const saveKey = await storyHash(audit.terrainHash, design.direction ? design.story : undefined);
+    const saveKey = await storyHash(
+      audit.terrainHash,
+      design.blueprint ? JSON.stringify([design.story, design.blueprint]) : design.direction ? design.story : undefined
+    );
     const nextSession = new SimulationSession(nextSimulation, saveKey);
     try {
       if (!(await nextSession.restore())) {
@@ -1121,6 +1169,16 @@ async function loadWorld(design: Design): Promise<void> {
     );
     explorer = nextExplorer;
     trailMap = explorer ? new TrailMap(explorer.expedition.book) : undefined;
+    $("quest-open").hidden = $("journal-quests").hidden = !explorer;
+    questPanel = explorer
+      ? new QuestPanel(
+          new WorldQuests(explorer.expedition, saveKey, design.title, design.lore, design.story),
+          where => {
+            if (where) travel(false, where === "resume" ? undefined : where);
+            explorer?.faceQuest(where === "camp");
+          }
+        )
+      : undefined;
     explorer?.showQuest(questEnabled);
     simulation = nextSimulation;
     selectedStop = guide = undefined;
@@ -1222,6 +1280,7 @@ function savedWorld(): Design | undefined {
     if (
       value &&
       controls &&
+      (value.blueprint === undefined || validBlueprint(value.blueprint)) &&
       Object.hasOwn(names, controls.template) &&
       (value.direction === undefined || validDirection(value.direction)) &&
       (value.story === undefined || typeof value.story === "string") &&
@@ -1254,6 +1313,13 @@ function fromSeed(seed: number): Design {
   };
 }
 
+let pending: Design | undefined;
+function clearPending() {
+  pending = undefined;
+  $("use-offline").hidden = true;
+  $("generate").textContent = "Generate with local AI";
+}
+designForm.addEventListener("input", clearPending);
 designForm.addEventListener("submit", async event => {
   event.preventDefault();
   if (busy || simulationBusy) return;
@@ -1265,15 +1331,34 @@ designForm.addEventListener("submit", async event => {
     if (!seed.reportValidity()) return;
     const wildlands = landscape.value === "wild";
     const story = seedOnly ? undefined : description.value.trim();
-    if (!seedOnly) status("The local model is designing the world…");
+    const offline =
+      event.submitter?.id === "use-offline" && pending && pending.seed === seed.valueAsNumber && pending.story === story
+        ? pending
+        : undefined;
+    clearPending();
+    if (!seedOnly && !offline) status("The local model is designing the world…");
     const design = seedOnly
       ? fromSeed(seed.valueAsNumber)
-      : await request<Design>("/waylore/world", {
+      : (offline ??
+        (await request<Design>("/waylore/world", {
           description: story,
           seed: seed.valueAsNumber
-        });
+        })));
     if (!design.direction || !validDirection(design.direction))
       throw Error("The local generator returned invalid world settings.");
+    if (!seedOnly && (!design.blueprint || !validBlueprint(design.blueprint)))
+      throw Error("The world blueprint is incomplete. Please retry.");
+    if (design.source === "offline" && !offline) {
+      pending = { ...design, story };
+      $("use-offline").hidden = false;
+      $("generate").textContent = "Retry AI";
+      status(
+        "Local AI unavailable. Retry or use simpler offline rules. Your description and seed are unchanged.",
+        true
+      );
+      $("use-offline").scrollIntoView({ block: "nearest" });
+      return;
+    }
     design.story = story;
     design.wildlands = wildlands;
     status("Azgaar is generating the world…");
@@ -1298,9 +1383,13 @@ designForm.addEventListener("submit", async event => {
 });
 
 document.querySelectorAll<HTMLButtonElement>("[data-example]").forEach(button => {
-  button.onclick = () => (description.value = examples[button.dataset.example!]);
+  button.onclick = () => {
+    clearPending();
+    description.value = examples[button.dataset.example!];
+  };
 });
 $("roll").onclick = () => {
+  clearPending();
   const random = crypto.getRandomValues(new Uint32Array(1))[0];
   seed.value = String(random % 1_000_000_000);
 };
@@ -1420,7 +1509,7 @@ $("quest-toggle").onclick = () => {
   questEnabled = !questEnabled;
   document.body.dataset.quest = questEnabled ? "on" : "off";
   $("quest-toggle").setAttribute("aria-pressed", String(questEnabled));
-  $("quest-toggle").textContent = `Optional side quest · ${questEnabled ? "on" : "off"}`;
+  $("quest-toggle").textContent = `Courier quest · ${questEnabled ? "on" : "off"}`;
   explorer?.showQuest(questEnabled);
   updateRoadGuide();
   if (!questEnabled) shop.close();
@@ -1540,6 +1629,10 @@ window.addEventListener("keydown", event => {
     photos.key(event);
     return;
   }
+  if (questDialog.open) {
+    if (event.key.toLowerCase() === "l" && !event.repeat && !event.ctrlKey && !event.metaKey) questDialog.close();
+    return;
+  }
   if (mapDialog.open) {
     if (
       event.key.toLowerCase() === "m" &&
@@ -1580,6 +1673,11 @@ window.addEventListener("keydown", event => {
       if (!event.repeat) scenic(!document.body.hasAttribute("data-scenic"));
       return;
     }
+    if (event.key.toLowerCase() === "l") {
+      event.preventDefault();
+      if (!event.repeat) openQuests();
+      return;
+    }
     if (["t", "g"].includes(event.key.toLowerCase())) {
       event.preventDefault();
       if (!event.repeat) travel(event.key.toLowerCase() === "g");
@@ -1589,6 +1687,7 @@ window.addEventListener("keydown", event => {
       event.preventDefault();
       if (!event.repeat) {
         if (event.key.toLowerCase() === "m") openTrailMap();
+        else if (questPanel?.quests.ready) openQuests();
         else if (explorer.expedition.book.readable(explorer.expedition.location)) openTrailMap(true);
       }
       return;
@@ -1732,6 +1831,7 @@ function playPaused() {
     censusDialog.open ||
     fieldGuide.open ||
     mapDialog.open ||
+    questDialog.open ||
     explorer?.photo.active ||
     shrineDialog.open ||
     (document.body.hasAttribute("data-journal") &&
@@ -1783,14 +1883,21 @@ function animate(time: number): void {
     const player = explorer;
     const battle = view === "explore" ? combat : undefined;
     battle?.encounters.travel(player.expedition);
+    const quests = questPanel?.quests;
+    if (
+      quests?.walking &&
+      (keys.size || !battle || !player.expedition.location || dangerAt(player.expedition.location))
+    )
+      quests.stopWalking();
     const dt = playClock.advance(
       paused ? 0 : elapsed,
       step => {
-        const manual = keys.motion(player.bearing);
+        const trail = quests?.walking ? quests.stride(step) : undefined;
+        const motion = trail ?? keys.motion(player.bearing);
         keys.advance(step);
-        const forward = following ? -Math.trunc(nextStep / COLUMNS) : manual.forwards;
-        const right = following ? nextStep % COLUMNS : manual.sideways;
-        player.move(step, forward, right, following);
+        const forward = following ? -Math.trunc(nextStep / COLUMNS) : motion.forwards;
+        const right = following ? nextStep % COLUMNS : motion.sideways;
+        player.move(step, forward, right, following || !!trail);
         if (battle) {
           if (player.expedition.location) battle.encounters.travel(player.expedition);
           battle.tick(step, player.combatPosition());
@@ -1832,7 +1939,12 @@ function animate(time: number): void {
     updateJourneyHud();
     const inspection = explorer.inspection();
     if (explorer.in3D) compass.draw(explorer.cameraBearing);
-    const biome = inspection ? "God mode" : (landNames[position.biome] ?? "Countryside");
+    const plan = explorer.expedition.field.terrain.blueprint;
+    const biome = inspection
+      ? "God mode"
+      : plan && position.biome
+        ? regionNames[regionAt(plan, position.x, position.z)]
+        : (landNames[position.biome] ?? "Countryside");
     if ($("biome").textContent !== biome) $("biome").textContent = biome;
     const coord = `${Math.floor(inspection?.x ?? position.x)}, ${Math.floor(inspection?.z ?? position.z)}`;
     if ($("position").textContent !== coord) $("position").textContent = coord;

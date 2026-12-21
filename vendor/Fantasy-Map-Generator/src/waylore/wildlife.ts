@@ -1,6 +1,7 @@
 import {
   BufferGeometry,
   Color,
+  CylinderGeometry,
   DoubleSide,
   Float32BufferAttribute,
   Frustum,
@@ -8,6 +9,7 @@ import {
   InstancedMesh,
   type Material,
   Matrix4,
+  MeshBasicMaterial,
   MeshDepthMaterial,
   MeshLambertMaterial,
   MeshStandardMaterial,
@@ -20,6 +22,7 @@ import {
   type Texture,
   Vector3
 } from "three";
+import { regionAt, regions } from "./blueprint";
 import { foliageAtlas, frondAtlas, treeModel, understory } from "./boughs";
 import { type Frontier, scatter } from "./frontier";
 import type { Landscape, Materials } from "./landscape";
@@ -260,6 +263,53 @@ export class FoliageView {
   }
 }
 
+// A curved spine and pairs of tapered leaflets share one mesh per frond.
+export function palmFrond() {
+  const points: number[] = [];
+  const height = (t: number) => t * 0.8 - t * t * 1.09;
+  for (let i = 0; i < 16; i++) {
+    const t = i / 16,
+      next = (i + 1) / 16;
+    const u = height(t),
+      v = height(next);
+    points.push(t, u, -0.018, t, u, 0.018, next, v, -0.018, next, v, -0.018, t, u, 0.018, next, v, 0.018);
+    if (!i) continue;
+    for (const side of [-1, 1]) {
+      const length = 0.045 + 0.16 * Math.sin(t * Math.PI);
+      const tip = t + 0.06 + 0.045 * t;
+      points.push(t, u, 0, next, v, 0, tip, height(tip) - length * 0.62, side * length);
+    }
+  }
+  const mesh = new BufferGeometry();
+  mesh.setAttribute("position", new Float32BufferAttribute(points, 3));
+  mesh.computeVertexNormals();
+  return mesh;
+}
+
+// Colour the faces separately, keeping the tip bright at night.
+export function crystalShard() {
+  const points: number[] = [],
+    colors: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    const edge = (k: number, y: number, r: number) => [
+      Math.sin((k * Math.PI) / 3) * r,
+      y,
+      Math.cos((k * Math.PI) / 3) * r
+    ];
+    const a = edge(i, -0.5, 0.49),
+      b = edge(i + 1, -0.5, 0.49),
+      c = edge(i, 0.24, 0.36),
+      d = edge(i + 1, 0.24, 0.36);
+    points.push(...a, ...b, ...c, ...c, ...b, ...d, ...c, ...d, 0.04, 0.5, -0.06);
+    const value = [0.7, 0.41, 0.85, 0.55, 0.93, 0.63][i];
+    for (const light of [0.32, 0.32, 1, 1, 0.32, 1, 1, 1, 1.65]) colors.push(value * light, value * light, light);
+  }
+  const mesh = new BufferGeometry();
+  mesh.setAttribute("position", new Float32BufferAttribute(points, 3));
+  mesh.setAttribute("color", new Float32BufferAttribute(colors, 3));
+  return mesh;
+}
+
 export class Woodland {
   private readonly meadow: Meadow;
   private readonly close;
@@ -273,6 +323,9 @@ export class Woodland {
   private readonly reeds;
   private readonly gravel;
   private readonly rocks;
+  private readonly trunks;
+  private readonly crowns;
+  private readonly jewels;
   private readonly all;
   private last = "";
   constructor(
@@ -308,7 +361,18 @@ export class Woodland {
       true
     );
     this.rocks = new Instances(scene, boulder(), crags(maps), 2300);
+    this.trunks = new Instances(scene, new CylinderGeometry(0.038, 0.095, 1, 6), new MeshLambertMaterial(), 2400);
+    this.crowns = new Instances(scene, palmFrond(), new MeshLambertMaterial({ side: DoubleSide }), 4100);
+    this.jewels = new Instances(
+      scene,
+      crystalShard(),
+      new MeshBasicMaterial({ vertexColors: true, side: DoubleSide }),
+      1500
+    );
     this.all = [
+      this.trunks,
+      this.crowns,
+      this.jewels,
       this.oak,
       this.littleOak,
       this.close,
@@ -381,6 +445,8 @@ export class Woodland {
         if (distant && !view.visible(px, cell.height + 2, pz, margin + 4, detail !== "fast")) continue;
         const n = scatter(a, b, seed + 22);
         const behindPlayer = ahead >= 0 && ahead < cameraReach + 2 && Math.abs(i * sz - j * sx) < 1.25;
+        const plan = terrain.blueprint;
+        const region = plan && regionAt(plan, a, b);
         if (cell.tree && cell.tree !== 4 && !behindPlayer) {
           if (
             native &&
@@ -393,12 +459,88 @@ export class Woodland {
           )
             continue;
           const height = 2.4 + n * 2.9;
-          const width = height * (cell.tree === 2 ? 0.76 : 0.81);
-          const color = cell.tree === 3 ? "#a9803e" : cell.tree === 2 ? "#305344" : n > 0.69 ? "#728044" : "#48653c";
-          const near = dist < radius * radius;
-          const batch = cell.tree === 2 ? (near ? this.close : this.far) : near ? this.oak : this.littleOak;
-          if (near || distant || view.visible(px, cell.height + 2, pz, margin + 4, detail !== "fast"))
-            batch.add(px, cell.height, pz, width, height, color, n * 6);
+          if (
+            region &&
+            (region === "lagoon" ||
+              region === "dunes" ||
+              region === "crystal" ||
+              region === "haunted" ||
+              plan?.trees === "bare")
+          ) {
+            const y = cell.height;
+            if (region === "crystal" && plan?.trees !== "bare") {
+              for (let k = -1; k <= 1; k++) {
+                const h = height * (k === 0 ? 0.67 : 0.29 + 0.22 * n);
+                this.jewels.add(
+                  px + k * 0.24,
+                  y + h * 0.46,
+                  pz,
+                  0.21 + h * 0.105,
+                  h,
+                  0.22 + h * 0.11,
+                  k === 0 ? "#77f4ff" : "#bb79ff",
+                  n * 5,
+                  0,
+                  -k * 0.25
+                );
+              }
+              this.rocks.add(px, y, pz, 0.74, 0.51, 0.79, "#7852af");
+            } else {
+              const palm = (region === "lagoon" || region === "dunes") && plan?.trees !== "bare";
+              const h = height * 0.78;
+              this.trunks.add(px, y + h * 0.49, pz, 1, h * 1.08, 1, palm ? "#875336" : "#423933");
+              for (let k = 0; k < (palm ? 8 : 5); k++) {
+                const angle = n * 6 + k * 2.4;
+                const len = palm ? 1.42 : 0.82;
+                const u = Math.cos(angle),
+                  v = -Math.sin(angle);
+                if (palm) {
+                  this.crowns.add(
+                    px,
+                    y + h,
+                    pz,
+                    len * (0.93 + n * 0.22),
+                    1.15,
+                    1.25,
+                    k % 2 ? "#4e892d" : "#81ad38",
+                    angle,
+                    0,
+                    0.62 - k * 0.133
+                  );
+                } else {
+                  const base = y + h * (0.48 + k * 0.083);
+                  this.trunks.add(px + u * 0.26, base, pz + v * 0.26, 0.5, len, 0.5, "#483e38", angle, 0, -0.72);
+                  this.trunks.add(
+                    px + u * 0.53,
+                    base + 0.52,
+                    pz + v * 0.53,
+                    0.24,
+                    0.55,
+                    0.24,
+                    "#483e38",
+                    angle,
+                    0,
+                    -0.11
+                  );
+                }
+              }
+            }
+          } else {
+            const width = height * (cell.tree === 2 ? 0.76 : 0.81);
+            const color = region
+              ? regions[region].leaf
+              : cell.tree === 3
+                ? "#a9803e"
+                : cell.tree === 2
+                  ? "#305344"
+                  : n > 0.69
+                    ? "#728044"
+                    : "#48653c";
+            const near = dist < radius * radius;
+            const batch = cell.tree === 2 ? (near ? this.close : this.far) : near ? this.oak : this.littleOak;
+            if (near || distant || view.visible(px, cell.height + 2, pz, margin + 4, detail !== "fast"))
+              batch.add(px, cell.height, pz, width, height, color, n * 6);
+          }
         }
         const alpine = cell.height > 10;
         if (!behindPlayer && dist > 1 && (n < (alpine ? 0.053 : 0.022) || cell.tree === 4)) {
@@ -411,7 +553,7 @@ export class Woodland {
             r,
             r * (0.5 + spin * 0.46),
             r * 0.79,
-            "#d4d3ce",
+            region === "basalt" ? "#563834" : region === "winter" ? "#ecf8ff" : "#d4d3ce",
             spin * 6.28,
             0.27 * spin,
             1.05 * n
@@ -419,6 +561,8 @@ export class Woodland {
         }
         if (
           distant ||
+          region === "winter" ||
+          region === "basalt" ||
           cell.biome === 1 ||
           cell.biome === 11 ||
           cell.height > 16 ||
@@ -473,15 +617,19 @@ export class Woodland {
             1,
             farm ? 1.05 : cell.village ? 0.19 + 0.24 * u : (0.43 + 0.27 * n) * (0.73 + s * 0.33),
             1,
-            farm || cell.biome === 3
-              ? v > 0.53
-                ? "#aba369"
-                : "#9d9157"
-              : n < 0.13
-                ? "#9c8b54"
-                : v > 0.5
-                  ? "#748651"
-                  : "#657447",
+            region === "haunted"
+              ? "#675341"
+              : region === "crystal"
+                ? "#658cc4"
+                : farm || cell.biome === 3
+                  ? v > 0.53
+                    ? "#aba369"
+                    : "#9d9157"
+                  : n < 0.13
+                    ? "#9c8b54"
+                    : v > 0.5
+                      ? "#748651"
+                      : "#657447",
             u * 6
           );
         }

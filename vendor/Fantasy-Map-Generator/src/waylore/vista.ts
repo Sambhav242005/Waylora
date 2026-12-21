@@ -1,5 +1,6 @@
 import {
   ACESFilmicToneMapping,
+  BoxGeometry,
   Color,
   DirectionalLight,
   DynamicDrawUsage,
@@ -21,6 +22,7 @@ import {
 import { Architecture } from "./architecture";
 import { loadVistaAssets, type VistaAssets } from "./art";
 import { Beasts, crests } from "./beasts";
+import { regions, regionWeight, sea } from "./blueprint";
 import { attackEffects, strikeRing, warnings, warnOfStrike, waveStyle } from "./effects";
 import {
   DODGE_SECONDS,
@@ -63,7 +65,7 @@ import { shrineState } from "./shrine-hunt";
 import type { WorldSimulation } from "./simulation";
 import { Skyline } from "./skyline";
 import { COLUMNS, cellAt, inside, type Terrain, variation } from "./terrain";
-import { distance, REACH, type Site } from "./trail-book";
+import { distance, type QuestSite, REACH, type Site } from "./trail-book";
 import { Woodland } from "./wildlife";
 
 const turn = Math.PI / 2;
@@ -102,9 +104,14 @@ class Details {
   originX = 0;
   originZ = 0;
   private used = 0;
-  readonly mesh: InstancedMesh<SphereGeometry, MeshLambertMaterial>;
-  constructor(scene: Scene, limit: number, cast: boolean) {
-    this.mesh = new InstancedMesh(new SphereGeometry(0.5, 8, 6), new MeshLambertMaterial(), limit);
+  readonly mesh: InstancedMesh<SphereGeometry | BoxGeometry, MeshLambertMaterial>;
+  constructor(
+    scene: Scene,
+    limit: number,
+    cast: boolean,
+    geometry: SphereGeometry | BoxGeometry = new SphereGeometry(0.5, 8, 6)
+  ) {
+    this.mesh = new InstancedMesh(geometry, new MeshLambertMaterial(), limit);
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = cast;
     this.mesh.receiveShadow = true;
@@ -203,6 +210,7 @@ export interface SceneFrame {
   roaming: boolean;
   tidecloak: boolean;
   waypoint?: Site;
+  camp?: QuestSite;
   trail?: readonly Place[];
   reduced: boolean;
   dx: number;
@@ -240,6 +248,7 @@ export class Vista {
   private readonly terrain: Terrain;
   private readonly maps: Materials;
   private detail: Detail = "high";
+  private readonly regionalTint = new Color();
   private adaptive?: AdaptiveDetail;
   private readonly land: Landscape;
   private readonly knight = new Knight(this.scene);
@@ -251,6 +260,7 @@ export class Vista {
   private readonly particles: Particles;
   private readonly woodland: Woodland;
   private readonly actors = new Details(this.scene, 9000, true);
+  private readonly questProps = new Details(this.scene, 112, true, new BoxGeometry());
   private readonly rings = new GroundRings(this.scene);
   private readonly faded = new Details(this.scene, 3600, false);
   private env?: Texture;
@@ -284,10 +294,10 @@ export class Vista {
     this.direction -= dx * 3.2;
     this.targetPitch = Math.max(-0.32, Math.min(1.05, this.targetPitch + dy * 1.82));
   }
-  resetView(pitch = 0) {
+  resetView(pitch = 0, bearing = 0) {
     this.lead.reset();
     this.targetPitch = this.photo.live.pitch = pitch;
-    this.direction = 4 * Math.round(this.direction / 4);
+    this.direction = bearing / turn + 4 * Math.round((this.direction - bearing / turn) / 4);
     this.photo.live.bearing = this.direction * turn;
     this.targetDistance = this.photo.live.distance = FOLLOW_DISTANCE;
     this.altitude = undefined;
@@ -318,6 +328,10 @@ export class Vista {
   ) {
     const terrain = field.terrain;
     this.terrain = terrain;
+    if (terrain.blueprint) {
+      this.targetDistance = this.photo.live.distance = 4.65;
+      this.targetPitch = this.photo.live.pitch = 0.08;
+    }
     this.maps = new Materials(terrain.seed);
     this.beasts = new Beasts(this.scene, field);
     this.camera.layers.enable(1);
@@ -380,6 +394,7 @@ export class Vista {
     this.env?.dispose();
     this.maps.dispose();
     this.actors.dispose();
+    this.questProps.dispose();
     this.rings.dispose();
     this.faded.dispose();
 
@@ -452,6 +467,135 @@ export class Vista {
     }
   }
 
+  private questCamp(site: QuestSite, y: number) {
+    const { x, z, fate } = site;
+    const ground = (dx: number, dz: number) => Math.max(0, this.field.height(x + dx, z + dz));
+    const boxes = this.questProps.at(x, y, z);
+    const post = (dx: number, dz: number, top: number, width: number) => {
+      const bottom = ground(dx, dz) - 0.09;
+      boxes(dx, (top + bottom) / 2 - y, dz, width, top - bottom, width, "#67412a");
+    };
+
+    // Rest a level timber floor on four legs, including when the camp overhangs a bank.
+    const deck =
+      0.065 +
+      Math.max(ground(0.23, -0.57), ground(0.85, -0.57), ground(0.23, 0.29), ground(0.85, 0.29), ground(0.54, -0.14));
+    const tent = this.questProps.at(x + 0.54, deck, z - 0.14);
+    const cloth = site.watch ? "#a14230" : "#2b7767";
+    for (const side of [-1, 1]) {
+      for (const end of [-1, 1]) {
+        post(0.54 + side * 0.31, -0.14 + end * 0.43, deck, 0.062);
+        tent(side * 0.164, 0.28, end * 0.45, 0.042, 0.66, 0.038, "#d6ab64", 0, side * 0.55);
+      }
+      tent(0, -0.058, side * 0.43, 0.73, 0.072, 0.056, "#704226");
+      tent(side * 0.164, 0.28, 0, 0.03, 0.66, 0.91, cloth, 0, side * 0.55);
+      tent(side * 0.29, 0.074, 0, 0.032, 0.045, 0.912, "#e9bb72", 0, side * 0.55);
+    }
+    for (let i = -3; i <= 3; i++) tent(i * 0.107, -0.024, 0, 0.104, 0.046, 1.04, i % 2 ? "#985e32" : "#b17946");
+    tent(0, 0.562, 0, 0.038, 0.038, 1.08, "#684636");
+    tent(0, 0.285, -0.42, 0.024, 0.57, 0.024, "#684636");
+    tent(0, 0.029, 0.038, 0.37, 0.056, 0.73, "#d4aa6b");
+    tent(0, 0.088, -0.26, 0.32, 0.068, 0.13, "#752f28");
+    tent(0, 0.496, 0.5, 0.014, 0.104, 0.014, "#523723");
+    tent(0, 0.416, 0.5, 0.064, 0.087, 0.064, "#ffcc65");
+    for (const dy of [-0.045, 0.045]) tent(0, 0.416 + dy, 0.5, 0.08, 0.016, 0.08, "#433325");
+
+    if (fate !== "bell") return;
+    const brow = Math.max(ground(-0.74, 0), ground(-0.4, 0)) + 0.68;
+    for (const dx of [-0.74, -0.4]) post(dx, 0, brow + 0.022, 0.05);
+    const beam = this.questProps.at(x - 0.57, brow, z);
+    const bell = this.actors.at(x - 0.57, brow, z);
+    beam(0, 0, 0, 0.47, 0.057, 0.082, "#af7140");
+    beam(0, -0.076, 0, 0.042, 0.126, 0.045, "#553720");
+    bell(0, -0.188, 0, 0.181, 0.221, 0.181, "#e5a133");
+    bell(0, -0.24, 0, 0.207, 0.099, 0.207, "#bc7820");
+    bell(0, -0.263, 0, 0.255, 0.057, 0.255, "#ffde82");
+    bell(0, -0.303, 0, 0.068, 0.07, 0.068, "#704219");
+  }
+
+  private questSite(site: QuestSite, frame: SceneFrame) {
+    const { x, z, prop } = site;
+    const range = distance(frame, site);
+    if (range > 24 || range < 0.27) return;
+    const base = this.field.height(x, z);
+    const y = Math.max(0, base);
+    const box = this.questProps.at(x, y, z);
+    if (base < 0) {
+      for (let i = -2; i <= 2; i++) box(i * 0.13, 0, 0, 0.2, 0.125, 0.91, "#9b6b42");
+    }
+    if (prop === "witness") {
+      this.inhabitants.villager(
+        x - this.land.originX,
+        y,
+        z - this.land.originZ,
+        Math.atan2(frame.x - x, frame.z - z),
+        TRAVELLER_SCALE,
+        "#2a6965",
+        "#eabd6a",
+        0,
+        0
+      );
+    } else if (prop === "chest") {
+      box(0, 0.063, 0, 0.4, 0.14, 0.275, "#69351e");
+      box(0, 0.157, 0, 0.419, 0.065, 0.3, "#aa6736");
+      for (const side of [-1, 1]) box(side * 0.107, 0.1, 0, 0.031, 0.203, 0.31, "#ecc274");
+      box(0, 0.13, 0.15, 0.072, 0.075, 0.031, "#ffe394");
+      box(0, 0.135, 0.168, 0.017, 0.03, 0.008, "#362421");
+    } else {
+      for (let i = 0; i < 3; i++)
+        this.actors.at(x, y, z)(
+          0,
+          0.053 + i * 0.084,
+          0,
+          0.45 - 0.065 * i,
+          0.15,
+          0.42 - 0.05 * i,
+          ["#555955", "#81755e", "#bba584"][i]
+        );
+      if (prop === "beacon" || prop === "camp") {
+        const ward = site.fate === "ward";
+        const flame = frame.reduced ? 0 : 0.035 * Math.sin(frame.time * 11);
+        const fire = this.actors.at(x, y, z);
+        for (const side of [-1, 1]) {
+          box(0, 0.275, 0, 0.29, 0.046, 0.038, "#6b3827", 0, side * 0.36);
+          fire(side * 0.048, 0.335, 0, 0.11, 0.21 + side * flame, 0.115, ward ? "#1d82ff" : "#ff7528", 0, side * 0.29);
+        }
+        fire(0, 0.392, 0, 0.121, (ward ? 0.42 : 0.275) + flame, 0.14, ward ? "#28d8ff" : "#ff922c");
+        fire(0, 0.341, 0.025, 0.145, 0.151 - flame, 0.149, ward ? "#c4ffff" : "#ffe388");
+        if (ward) {
+          for (let i = 0; i < 9; i++) {
+            const cycle = (i / 9 + (frame.reduced ? 0 : frame.time * 0.51)) % 1;
+            const theta = i * 2.4 + cycle * 2.8;
+            const r = 0.105 + 0.06 * cycle;
+            const size = 0.022 * (1 - cycle) + 0.009;
+            fire(r * Math.cos(theta), 0.36 + 0.46 * cycle, r * Math.sin(theta), size, size * 1.7, size, "#abffff");
+          }
+        }
+      } else {
+        box(0, 0.36, 0, 0.22, 0.36, 0.19, "#cec3a3");
+        box(0, 0.36, 0, 0.23, 0.05, 0.24, "#805634");
+      }
+      if (prop === "camp") this.questCamp(site, y);
+    }
+    const rise = site.watch ? 0.36 : 0;
+    box(-0.226, 0.32 + rise / 2, -0.119, 0.023, 0.91 + rise, 0.023, "#75472a");
+    box(-0.226, 0.771 + rise, -0.119, 0.044, 0.044, 0.044, "#ffd473", 0, Math.PI / 4);
+    for (let i = 0; i < 8; i++) {
+      const flutter = frame.reduced ? 0 : i * 0.003 * Math.sin(frame.time * 2.5 - i * 0.65);
+      const height = 0.172 - Math.max(0, i - 4) * 0.036;
+      box(
+        -0.208 + i * 0.033,
+        0.66 + rise,
+        -0.119 + flutter,
+        0.037,
+        height,
+        0.016,
+        i === 0 || i > 5 ? "#984129" : "#efb246"
+      );
+    }
+    box(-0.111, 0.66 + rise, -0.119, 0.054, 0.054, 0.041, "#793d22", 0, Math.PI / 4);
+  }
+
   private landscape(frame: SceneFrame) {
     const { x, z, simulation: world, route, time, encounters, trackedShrine } = frame;
     const { actors, levels } = this;
@@ -483,6 +627,8 @@ export class Vista {
       lamp.intensity = 2.4 + 0.19 * Math.sin(time * 10 + j * 3) + 0.14 * Math.sin(time * 17);
     }
     if (frame.roaming) {
+      if (frame.waypoint?.kind === "quest") this.questSite(frame.waypoint, frame);
+      if (frame.camp && frame.camp !== frame.waypoint) this.questSite(frame.camp, frame);
       if (frame.trail && frame.waypoint && !encounters.threat && distance(frame, frame.waypoint) > REACH) {
         for (const step of frame.trail) {
           const d = distance(frame, step);
@@ -1020,6 +1166,32 @@ export class Vista {
       .set("#b0cdfb")
       .lerp(tone.set("#fff1d0"), light)
       .lerp(tone.set("#ffbb7c"), low * 0.82);
+    const plan = this.terrain.blueprint;
+    if (plan) {
+      const t = regionWeight(plan, x, z),
+        a = regions[plan.primary],
+        b = regions[plan.secondary];
+      const atmosphere = plan.atmosphere;
+      const tint = tone.set(b.mist).lerp(this.regionalTint.set(a.mist), t);
+      if (atmosphere === "dust") tint.set("#e5ab6b");
+      if (atmosphere === "twilight") tint.set("#9374ba");
+      fog.color.lerp(tint.multiplyScalar(0.26 + 0.74 * light), 0.72);
+      sky.color.lerp(tint, 0.34);
+      sun.color.lerp(tint, 0.2);
+      const reach = (r: typeof a) => (r === regions.haunted ? 31 : r === regions.crystal ? 48 : 70);
+      if (!storm)
+        fog.far =
+          atmosphere === "clear"
+            ? 85
+            : atmosphere === "mist"
+              ? 28
+              : atmosphere === "dust"
+                ? 38
+                : reach(b) + (reach(a) - reach(b)) * t;
+      this.land.sea.mesh.material.color
+        .set(sea(plan, plan.secondary))
+        .lerp(this.regionalTint.set(sea(plan, plan.primary)), t);
+    }
     aimSun(sun, px, y, pz, cycle, storm);
     this.skyline.update(camera.position, this.env, light, fog.color, sun, storm);
     const haze = storm ? 0.024 : 0.0065 + low * 0.005;
@@ -1027,7 +1199,10 @@ export class Vista {
     this.woodland.update(x, z, this.bearing, this.land, simulation, this.detail, this.distance, camera);
     this.actors.originX = this.land.originX;
     this.actors.originZ = this.land.originZ;
+    this.questProps.originX = this.land.originX;
+    this.questProps.originZ = this.land.originZ;
     this.landscape(frame);
+    this.questProps.upload();
     this.characters(frame);
     this.inhabitants.upload();
     this.beasts.finish();

@@ -1,3 +1,4 @@
+import { type Blueprint, density, regionAt, regions, regionWeight, treeKind } from "./blueprint";
 import { COLUMNS, cellAt, inside, ROWS, type Terrain } from "./terrain";
 import { TrailBook } from "./trail-book";
 
@@ -51,7 +52,7 @@ function noise(x: number, z: number, scale: number, seed: number) {
 
 // Continuous fields span chunk edges. A broad continental shelf carries a
 // warped ridge network, alluvial valleys and smaller weathered outcrops.
-function wildCell(x: number, z: number, seed: number): Land {
+function wildCell(x: number, z: number, seed: number, plan?: Blueprint): Land {
   const nx = x + 38 * noise(x, z, 83, seed + 1);
   const nz = z + 38 * noise(x, z, 96, seed + 2);
   const continent = noise(nx, nz, 184, seed + 3);
@@ -62,10 +63,27 @@ function wildCell(x: number, z: number, seed: number): Land {
   const rock = noise(x, z, 4, seed + 8) - 0.5;
   const hills = ease(saturate((continent - 0.29) * 2.2));
   const stream = Math.abs(noise(nx, nz, 74, seed + 9) - 0.5);
-  const river = ease(saturate(stream * 24));
+  const river = ease(saturate(stream * (plan ? 42 - plan.rain * 0.133 : 24)));
   const ridge = hills * (fold ** 3 * 19 + 3 * fine + rock);
-  const height =
+  let height =
     mix(-0.48, (continent - 0.27) * 15 + ridge + 1.5 * fine + rock * 0.42, 0.38 + 0.62 * river) - (1 - river) * 2.6;
+  if (plan) {
+    const t = regionWeight(plan, x, z);
+    const landShift = (plan.land - 0.55) * 5 * river;
+    const peaks = (plan.relief - 0.5) * ridge * 0.64;
+    const shape = (r: keyof typeof regions) => {
+      const dunes = r === "dunes" ? 1.3 * Math.sin(nx * 0.55 + nz * 0.18 + fine) + 1 : 0;
+      const coast = r === "lagoon" ? -1.6 + fine * 2 + 1.9 * (moisture - 0.5) : 0;
+      return (height + peaks) * regions[r].relief + (dunes + coast) * river + landShift;
+    };
+    height = mix(shape(plan.secondary), shape(plan.primary), t);
+    const r = t >= 0.5 ? plan.primary : plan.secondary;
+    const water = height < 0 ? 1 : 0;
+    const ruin = height > 1 && height < 10 && stream > 0.08 && ruinCandidate(x, z, seed);
+    const trees = noise(x, z, 17, seed + 10) * density(plan, r) * 0.24;
+    const tree = !ruin && height > 0.14 && height < 14 && scatter(x, z, seed + 11) < trees ? treeKind(r) : 0;
+    return { height, biome: water ? 0 : regions[r].biome, water, tree, road: 0, ruin };
+  }
   const water = height < 0 ? 1 : 0;
   const biome = water
     ? 0
@@ -130,8 +148,8 @@ export function plot(n: number, detached = true) {
 
 // Place a small crossroads in suitable terrain. The centre and footprints are
 // a function of the larger district, so houses can span multiple render chunks.
-export function wilderness(x: number, z: number, seed: number): Land {
-  const land = wildCell(x, z, seed);
+export function wilderness(x: number, z: number, seed: number, plan?: Blueprint): Land {
+  const land = wildCell(x, z, seed, plan);
   const a = Math.floor(x / span),
     b = Math.floor(z / span);
   const { x: cx, z: cz } = crossroads(a, b, seed);
@@ -140,7 +158,7 @@ export function wilderness(x: number, z: number, seed: number): Land {
     r = Math.max(Math.abs(dx), Math.abs(dz));
   if (r > 13 || inside(cx, cz) || Math.hypot(Math.max(0, -cx, cx - COLUMNS + 1), Math.max(0, -cz, cz - ROWS + 1)) < 36)
     return land;
-  const center = wildCell(cx, cz, seed);
+  const center = wildCell(cx, cz, seed, plan);
   if (center.height < 1.2 || center.height > 9 || center.biome === 11) return land;
   const fortified = scatter(a, b, seed + 41) < 0.32;
   const margin = fortified ? Math.max((Math.abs(dx) - 7) / 6, (dz - 7) / 6, (-dz - 10) / 4) : (r - 7) / 6;
@@ -203,7 +221,7 @@ export class Frontier {
   // Distant, low-resolution samples bypass the near-field cache.
   generate(x: number, z: number) {
     if (inside(x, z)) return this.native(x, z);
-    const land = wilderness(x, z, this.terrain.seed);
+    const land = wilderness(x, z, this.terrain.seed, this.terrain.blueprint);
     // Join all four shores, including corners, to the existing campaign terrain.
     const cx = Math.max(0, Math.min(COLUMNS - 1, x)),
       cz = Math.max(0, Math.min(ROWS - 1, z));
@@ -216,7 +234,8 @@ export class Frontier {
         land.biome = 0;
         land.tree = 0;
         land.ruin = false;
-      } else if (!land.biome) land.biome = 4;
+      } else if (!land.biome)
+        land.biome = this.terrain.blueprint ? regions[regionAt(this.terrain.blueprint, x, z)].biome : 4;
     }
     return land;
   }
@@ -290,13 +309,13 @@ export class Frontier {
     const name = this.at(cx, cz).village;
     if (name) return { x: cx + 0.5, z: cz + 0.5, name, keep: !!this.at(cx, cz - 5).keep };
   }
-  // On an empty chart, search out to two chunks. Only generate potential
+  // Island chains may separate arches by several chunks. Only generate potential
   // arch tiles, keeping distant samples out of the player's collision cache.
   nearestRuin(from: Place, seen: readonly Place[]) {
     const a = Math.floor(from.x),
       b = Math.floor(from.z);
     let best: Place | undefined;
-    let range = CHUNK * 2;
+    let range = CHUNK * (this.terrain.blueprint ? 5 : 2);
     const check = (x: number, z: number) => {
       if (inside(x, z) || !ruinCandidate(x, z, this.terrain.seed)) return;
       const distance = Math.hypot(x + 0.5 - from.x, z + 0.5 - from.z);
@@ -419,13 +438,19 @@ export class Frontier {
   landing(): Place {
     const seed = this.terrain.seed;
     const start = Math.floor(scatter(seed, 90, 42) * 900) - 450;
+    let fallback: Place | undefined;
     for (let j = 0; j < 160; j++) {
       const x = start + Math.floor(scatter(j, 15, seed) * 180),
         z = -72 - Math.floor(scatter(j, 37, seed) * 170);
       const land = this.at(x, z);
+      if (this.terrain.blueprint) {
+        if (!land.water && !land.tree && !land.village && !land.ruin && this.canEnter(x + 0.5, z + 0.5))
+          fallback ??= { x: x + 0.5, z: z + 0.5 };
+        if ([1, 2, 3, 4, 5].some(i => this.at(x, z - i).tree)) continue;
+      }
       if (
         land.biome !== 11 &&
-        land.biome !== 1 &&
+        (this.terrain.blueprint || land.biome !== 1) &&
         land.height > 1 &&
         land.height < 9 &&
         !land.tree &&
@@ -438,7 +463,28 @@ export class Frontier {
       )
         return { x: x + 0.5, z: z + 0.5 };
     }
-    return { x: start + 0.5, z: -96.5 };
+    // A small search window can fall entirely offshore. Probe progressively
+    // wider rings without keeping every sampled chunk resident.
+    if (this.terrain.blueprint && !fallback) {
+      for (let radius = 96; radius <= 1536; radius += 48) {
+        for (let i = 0; i < 48; i++) {
+          const angle = (i * Math.PI) / 24;
+          const x = start + 90 + Math.round(radius * Math.cos(angle));
+          const z = -72 - Math.abs(Math.round(radius * Math.sin(angle)));
+          const land = this.generate(x, z);
+          if (
+            land.height > 0.3 &&
+            !land.water &&
+            !land.tree &&
+            !land.ruin &&
+            !land.village &&
+            this.canEnter(x + 0.5, z + 0.5)
+          )
+            return { x: x + 0.5, z: z + 0.5 };
+        }
+      }
+    }
+    return fallback ?? { x: start + 0.5, z: -96.5 };
   }
 }
 

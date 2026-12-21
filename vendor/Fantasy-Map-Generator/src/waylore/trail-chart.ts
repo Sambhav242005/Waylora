@@ -3,6 +3,7 @@ import { Survey } from "./survey";
 import { CHART_HEIGHT, CHART_WIDTH, distance, type Site, type TrailBook } from "./trail-book";
 
 export const symbols = {
+  quest: "M5 22V3h14l-4 5 4 5H5M3 22h5",
   arch: "M3 21V11a9 9 0 0 1 18 0v10h-5V11a4 4 0 1 0-8 0v10zM3 12h5m8 0h5M11 2l.5 5h1L13 2",
   keep: "M3 21V4h4v4h3V4h4v4h3V4h4v17h-6v-5a3 3 0 0 0-6 0v5z",
   village: "M2 12 12 3l10 9M5 10v11h5v-7h4v7h5V10",
@@ -177,6 +178,7 @@ export class TrailChart {
       const town = this.book.field.signpost(p.x, p.z);
       if (town) dot(town, town.keep ? "keep" : "village");
       for (const pin of this.book.pins) dot(pin, "pin");
+      if (this.book.camp) dot(this.book.camp, "quest");
     }
     if (selected) {
       const dx = x(selected) - px,

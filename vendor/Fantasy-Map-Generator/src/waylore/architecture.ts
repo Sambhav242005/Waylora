@@ -17,6 +17,7 @@ import {
   TorusGeometry
 } from "three";
 import type { VistaAssets } from "./art";
+import { pitch, type Region, regionAt, regions } from "./blueprint";
 import { type Frontier, plot, scatter } from "./frontier";
 import type { Landscape, Materials } from "./landscape";
 import { Provisions } from "./provisions";
@@ -385,9 +386,13 @@ export class Architecture {
     }
   }
 
-  private tower(x: number, y: number, z: number, size: number, height: number, capped: boolean) {
+  private tower(x: number, y: number, z: number, size: number, height: number, capped: boolean, region?: Region) {
+    const style = region && regions[region];
+    const stone = style?.wall ?? granite;
+    const tiles = style?.roof ?? roof;
+    if (region === "dunes" || region === "haunted") capped = false;
     const top = y + height;
-    this.drum.add(x, y + (height - 1) / 2, z, size, height + 1, size, granite);
+    this.drum.add(x, y + (height - 1) / 2, z, size, height + 1, size, stone);
     for (const [h, d, w] of [
       [0.16, 0.42, 1.15],
       [0.48, 0.096, 1.11],
@@ -403,7 +408,7 @@ export class Architecture {
         c = Math.cos(a);
       this.wall.add(x + s * size * 0.5, top - 0.25, z + c * size * 0.5, 0.102, 0.21, 0.163, ash, a);
       if (!capped)
-        this.wall.add(x + s * size * 0.49, top + 0.135, z + c * size * 0.49, size * 0.17, 0.29, 0.186, granite, a);
+        this.wall.add(x + s * size * 0.49, top + 0.135, z + c * size * 0.49, size * 0.17, 0.29, 0.186, stone, a);
       if (k % 2) continue;
       for (const fraction of [0.36, 0.76]) {
         const px = x + s * size * 0.522,
@@ -413,28 +418,56 @@ export class Architecture {
         this.wall.add(px, y + height * fraction - 0.218, pz, 0.195, 0.052, 0.14, rim, a);
       }
     }
+    if (region === "winter" || region === "dunes") {
+      this.drum.add(x, top, z, size * 1.22, 0.096, size * 1.22, tiles);
+    }
+    if (region === "crystal") {
+      for (let i = -1; i <= 1; i++)
+        this.spire.add(
+          x + size * i * 0.28,
+          top + size * 0.42,
+          z,
+          size * 0.39,
+          size * (i === 0 ? 1.88 : 1.1),
+          size * 0.39,
+          "#67defa",
+          0,
+          0,
+          -i * 0.24
+        );
+    }
     if (capped) {
-      this.spire.add(x, top + size * 0.93, z, size * 1.37, size * 1.9, size * 1.37, roof);
-      this.spire.add(x, top + size * 0.22, z, size * 1.53, size * 0.52, size * 1.53, roof);
+      this.spire.add(x, top + size * 0.93, z, size * 1.37, size * 1.9, size * 1.37, tiles);
+      this.spire.add(x, top + size * 0.22, z, size * 1.53, size * 0.52, size * 1.53, tiles);
       this.metal.add(x, top + size * 1.94, z, 0.024, 0.42, 0.024, "#b99449");
     }
   }
-  private keep(x: number, y: number, z: number) {
+  private keep(x: number, y: number, z: number, region?: Region) {
+    const style = region && regions[region];
+    const stone = style?.wall ?? granite;
+    const tiles = style?.roof ?? roof;
+    if (region) {
+      // Support the gate and outer walls on steep banks and island shores.
+      const depth = Math.max(1.25, y + 0.7);
+      this.wall.add(x, y - depth * 0.5 - 0.12, z - 2.49, 7.75, depth, 4.54, stone);
+      this.wall.add(x, y - depth * 0.5 - 0.06, z - 0.37, 4.26, depth, 0.85, stone);
+      for (const side of sides) this.drum.add(x + side * 1.63, y - depth * 0.5, z - 0.06, 1.14, depth, 1.14, stone);
+    }
     // Rear hall, wall walks and flanking turrets enclose a 42 m bailey.
-    this.wall.add(x, y + 1.28, z - 3.45, 4.12, 5.3, 2.09, granite);
+    this.wall.add(x, y + 1.28, z - 3.45, 4.12, 5.3, 2.09, stone);
     this.wall.add(x, y + 3.91, z - 3.45, 4.31, 0.19, 2.25, rim);
     this.wall.add(x, y + 2.92, z - 3.45, 4.24, 0.082, 2.16, ash);
-    this.tower(x, y, z - 3.99, 1.41, 5.61, true);
+    this.tower(x, y, z - 3.99, 1.41, 5.61, true, region);
     for (const side of sides) {
-      this.tower(x + side * 3.52, y, z - 1.6, 1.3, 2.57, false);
-      this.tower(x + side * 3.3, y, z - 4.18, 1.06, 3.78, true);
-      this.wall.add(x + side * 3.35, y + 0.26, z - 2.95, 0.475, 3.18, 2.78, granite);
-      this.wall.add(x + side * 2.59, y + 0.18, z - 1.56, 2.14, 3.22, 0.52, granite);
+      this.tower(x + side * 3.52, y, z - 1.6, 1.3, 2.57, false, region);
+      this.tower(x + side * 3.3, y, z - 4.18, 1.06, 3.78, true, region);
+      this.wall.add(x + side * 3.35, y + 0.26, z - 2.95, 0.475, 3.18, 2.78, stone);
+      this.wall.add(x + side * 2.59, y + 0.18, z - 1.56, 2.14, 3.22, 0.52, stone);
       this.wall.add(x + side * 2.59, y + 1.8, z - 1.56, 2.18, 0.14, 0.62, rim);
-      this.wall.add(x + side * 2.62, y + 0.46, z - 4.27, 2.18, 3.67, 0.55, granite);
+      this.wall.add(x + side * 2.62, y + 0.46, z - 4.27, 2.18, 3.67, 0.55, stone);
       for (let k = 0; k < 8; k++) {
-        this.wall.add(x + side * (1.56 + k * 0.26), y + 1.985, z - 1.37, 0.151, 0.25, 0.21, granite);
-        this.wall.add(x + side * 3.42, y + 1.95, z - 1.87 - k * 0.3, 0.216, 0.233, 0.18, granite);
+        this.wall.add(x + side * (1.56 + k * 0.26), y + 1.985, z - 1.37, 0.151, 0.25, 0.21, stone);
+        this.wall.add(x + side * 3.42, y + 1.95, z - 1.87 - k * 0.3, 0.216, 0.233, 0.18, stone);
       }
       for (let k = 0; k < 5; k++) {
         this.glass.add(x + side * (0.438 + 0.31 * k), y + 3.36, z - 2.394, 0.183, 0.609, 1, "#1a1411");
@@ -444,11 +477,23 @@ export class Architecture {
     // A dressed threshold carries the entrance over sloping river banks.
     for (let k = 0; k < 4; k++)
       this.wall.add(x, y - 0.196 - k * 0.035, z + 0.25 + k * 0.224, 1.59 + k * 0.105, 0.4, 0.39, rim);
-    this.wall.add(x, y + 0.8, z - 0.8, 3.25, 3.72, 1.55, granite);
-    this.wall.add(x, y + 1.2, z - 1.46, 2.08, 5.1, 1.26, granite);
+    this.wall.add(x, y + 0.8, z - 0.8, 3.25, 3.72, 1.55, stone);
+    this.wall.add(x, y + 1.2, z - 1.46, 2.08, 5.1, 1.26, stone);
     this.wall.add(x, y + 2.65, z - 0.76, 3.39, 0.156, 1.75, rim);
     this.wall.add(x, y + 2.53, z - 0.76, 3.52, 0.08, 1.79, ash);
     this.wall.add(x, y + 0.84, z + 0.016, 1.19, 1.7, 0.105, "#24190e");
+    if (region === "winter") {
+      this.wall.add(x, y + 2.74, z - 0.76, 3.44, 0.09, 1.81, "#ebf7ff");
+      for (let k = -9; k <= 9; k++) {
+        const h = 0.09 + 0.19 * Math.sin(k * 4.13) ** 2;
+        this.spire.add(x + k * 0.166, y + 2.72 - h * 0.5, z + 0.157, 0.045, h, 0.045, "#cdeaff", 0, Math.PI);
+      }
+    }
+    if (region === "lagoon" || region === "dunes") {
+      for (let k = -5; k <= 5; k++) {
+        this.wood.add(x + k * 0.233, y + 2.06, z + 0.27, 0.234, 0.043, 0.64, k % 2 ? tiles : "#ffe9b5", 0, 0.24);
+      }
+    }
     if (this.gate) {
       this.gate.position.set(x + 0.026, y + 0.005, z + 0.18);
       this.gate.visible = true;
@@ -462,28 +507,46 @@ export class Architecture {
         0.13,
         k === 8 ? 0.315 : 0.234,
         0.263,
-        k % 2 ? rim : granite,
+        k % 2 ? rim : stone,
         0,
         0,
         a - Math.PI / 2
       );
     }
-    for (let k = -5; k <= 5; k++) this.wall.add(x + k * 0.302, y + 2.85, z, 0.17, 0.34, 0.25, granite);
+    for (let k = -5; k <= 5; k++) this.wall.add(x + k * 0.302, y + 2.85, z, 0.17, 0.34, 0.25, stone);
     for (const side of sides) {
-      this.tower(x + side * 1.63, y, z - 0.06, 1.08, 3.45, false);
-      this.tower(x + side * 1.18, y, z - 1.65, 0.88, 4.33, true);
+      this.tower(x + side * 1.63, y, z - 0.06, 1.08, 3.45, false, region);
+      this.tower(x + side * 1.18, y, z - 1.65, 0.88, 4.33, true, region);
       this.wall.add(x + side * 0.69, y + 0.41, z + 0.095, 0.218, 1.31, 0.233, rim);
       this.drum.add(x + side * 0.69, y + 0.12, z + 0.12, 0.33, 0.27, 0.33, ash);
       this.wall.add(x + side * 0.69, y + 1.02, z + 0.12, 0.32, 0.105, 0.32, ash);
       this.metal.add(x + side * 0.7, y + 0.89, z + 0.359, 0.047, 0.47, 0.047, "#332621", -0.1, 0.22);
       this.metal.add(x + side * 0.7, y + 1.04, z + 0.39, 0.14, 0.092, 0.14, "#32291d");
       this.lamp.add(x + side * 0.7, y + 1.17, z + 0.39, 0.1, 0.23, 0.1, "#ff9b43");
-      this.banners.add(x + side * 0.953, y + 1.763, z + 0.358, 0.379, 1.46, 1, "#73172a");
+      this.banners.add(
+        x + side * 0.953,
+        y + 1.763,
+        z + 0.358,
+        0.379,
+        1.46,
+        1,
+        region === "winter"
+          ? "#195a8d"
+          : region === "crystal"
+            ? "#611e99"
+            : region === "lagoon"
+              ? "#0c827a"
+              : region === "dunes"
+                ? "#24586d"
+                : region === "haunted"
+                  ? "#303427"
+                  : "#73172a"
+      );
       this.metal.add(x + side * 0.953, y + 2.49, z + 0.357, 0.034, 0.52, 0.034, "#d4b579", 0, 0, Math.PI / 2);
-      this.slate.add(x + side * 0.66, y + 4.34, z - 1.46, 1.86, 0.09, 1.58, roof, 0, 0, -side * 0.79);
+      this.slate.add(x + side * 0.66, y + 4.34, z - 1.46, 1.86, 0.09, 1.58, tiles, 0, 0, -side * 0.79);
     }
   }
-  private arch(x: number, y: number, z: number, n: number, vault = false) {
+  private arch(x: number, y: number, z: number, n: number, vault = false, region?: Region) {
     const angle = vault ? 0 : n * Math.PI;
     const size = vault ? 1 : 1 + n * 0.92;
     const px = (s: number) => x + Math.cos(angle) * s * size;
@@ -495,7 +558,15 @@ export class Architecture {
         [1.02, 1.51, 0.35],
         [1.8, 0.18, 0.52]
       ]) {
-        this.drum.add(px(s), y + base * size, pz(s), w * size, h * size, w * size, base === 1.02 ? granite : rim);
+        this.drum.add(
+          px(s),
+          y + base * size,
+          pz(s),
+          w * size,
+          h * size,
+          w * size,
+          region ? regions[region].wall : base === 1.02 ? granite : rim
+        );
       }
       if (vault) {
         this.drum.add(px(s * 1.59), y + 0.13, z - 0.49, 0.97, 2.3, 0.97, ash);
@@ -554,13 +625,16 @@ export class Architecture {
     n: number,
     city: boolean,
     near: boolean,
+    region?: Region,
     detached = false
   ) {
     const { width, depth } = plot(n, detached);
     const half = width / 2,
       front = depth / 2;
     const h = city ? 1.174 : 0.602 + 0.124 * n;
-    const rise = 0.377 * width;
+    const plan = this.field.terrain.blueprint;
+    const style = region && regions[region];
+    const rise = (plan && region ? pitch(plan, region) : 0.377) * width;
     const s = Math.sin(angle),
       c = Math.cos(angle);
     const px = (u: number, v: number) => x + u * c + v * s,
@@ -576,11 +650,28 @@ export class Architecture {
       color: string,
       roll = 0
     ) => batch.add(px(u, v), y + alt, pz(u, v), w, dy, d, color, angle, 0, roll);
-    const stone = n > 0.75 ? "#e2c398" : n > 0.44 ? "#d9d4bf" : n > 0.24 ? "#9a9f94" : "#ab9481";
+    const stone = style ? style.wall : n > 0.75 ? "#e2c398" : n > 0.44 ? "#d9d4bf" : n > 0.24 ? "#9a9f94" : "#ab9481";
     const trim = n > 0.54 ? "#65443a" : "#382f2c";
-    const tile = n < 0.31 ? "#99645c" : n < 0.62 ? "#65798c" : "#877c70";
+    const tile =
+      plan?.roofs === "thatched"
+        ? "#d8ac65"
+        : style
+          ? style.roof
+          : n < 0.31
+            ? "#99645c"
+            : n < 0.62
+              ? "#65798c"
+              : "#877c70";
     piece(n < 0.28 ? this.wall : this.lime, 0, (h - 1.16) / 2, 0, width, h + 1.16, depth, stone);
     piece(this.wall, 0, -0.05, 0, width + 0.04, 0.294, depth + 0.035, ash);
+    if (style && rise < width * 0.1) {
+      for (const side of sides) {
+        piece(this.wall, side * (half - 0.035), h + 0.13, 0, 0.078, 0.22, depth + 0.05, stone);
+        piece(this.wall, 0, h + 0.13, side * (front - 0.035), width, 0.22, 0.078, stone);
+      }
+    }
+    if (region === "crystal" || plan?.roofs === "spire")
+      piece(this.spire, 0, h + rise + 0.22, 0, 0.39, 0.7, 0.39, tile);
     piece(this.gable, 0, h, 0, width, rise, depth, stone);
     piece(this.wood, 0, h, 0, width + 0.044, 0.056, depth + 0.075, trim);
     const slope = Math.atan2(rise, half);
@@ -741,7 +832,7 @@ export class Architecture {
       }
       if (site.site === "castle") {
         castle = { x: c - originX, y, z: r - originZ - 1.22 };
-        this.keep(castle.x, y, castle.z);
+        this.keep(castle.x, y, castle.z, terrain.blueprint && regionAt(terrain.blueprint, c, r));
       } else this.arch(c - originX, y, r - originZ - 1.22, 1, true);
       for (let j = 1; j <= 3; j++) for (let k = -2; k <= 2; k++) roofs.set(i - j * COLUMNS + k, y + 3.25);
     }
@@ -777,7 +868,7 @@ export class Architecture {
         if (!native && cell.keep) {
           if (!blocks(c - x, r - 1 - z, 4.2, 6)) {
             castle = { x: c - originX, y: cell.height, z: r - originZ + 0.13 };
-            this.keep(castle.x, castle.y, castle.z);
+            this.keep(castle.x, castle.y, castle.z, terrain.blueprint && regionAt(terrain.blueprint, c, r));
           }
           continue;
         }
@@ -801,7 +892,8 @@ export class Architecture {
             frontage(i, terrain.roads, COLUMNS, n),
             n,
             terrain.buildings[i] === 2,
-            dx * dx + dz * dz < 144
+            dx * dx + dz * dz < 144,
+            terrain.blueprint && regionAt(terrain.blueprint, a, b)
           );
           roofs.set(i, cell.height + 1.55);
         } else if (cell.dwelling !== undefined) {
@@ -813,10 +905,18 @@ export class Architecture {
             n,
             scatter(b, a, terrain.seed + 132) > 0.51,
             dx * dx + dz * dz < 196,
+            terrain.blueprint && regionAt(terrain.blueprint, a, b),
             true
           );
         } else {
-          this.arch(c - originX, cell.height, r - originZ, n);
+          this.arch(
+            c - originX,
+            cell.height,
+            r - originZ,
+            n,
+            false,
+            terrain.blueprint && regionAt(terrain.blueprint, a, b)
+          );
           if (n > 0.6) this.tower(c - originX + 2.7, cell.height - 0.65, r - originZ - 1.8, 1.74, 5 + n * 3, false);
         }
       }

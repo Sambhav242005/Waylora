@@ -5,6 +5,7 @@ import { WAYLORE_SETTLEMENT_DEFAULTS } from "@/services/waylore-generation";
 import type { GridGraph } from "@/types/grid-graph";
 import type { PackedGraph } from "@/types/packed-graph";
 import { SEA_LEVEL } from "@/utils/height-utils";
+import { type Blueprint, regionAt, regions, regionWeight } from "./blueprint";
 import type { Hazard } from "./disasters";
 import { DRAINAGE_DEFAULTS, type Drainage, drainTerrain } from "./drainage";
 import type { Discipline } from "./encounters";
@@ -86,6 +87,7 @@ export interface SettlementCount {
 export interface Terrain {
   wildlands?: boolean;
   seed: number;
+  blueprint?: Blueprint;
   direction?: WorldDirection;
   heights: Float32Array;
   ground: Float32Array;
@@ -167,7 +169,8 @@ export function sampleNativeWorld(
   native: NativeMap,
   refineValley = true,
   direction?: WorldDirection,
-  wildlands = false
+  wildlands = false,
+  blueprint?: Blueprint
 ): Terrain {
   const { width, height } = native.options.map.graph;
   const { grid, pack } = native;
@@ -249,6 +252,24 @@ export function sampleNativeWorld(
   }
 
   if (wildlands) shapeWildlands(COLUMNS, heights, water, roads, biomes, Number(native.options.map.seed));
+  if (blueprint) {
+    const a = regions[blueprint.primary],
+      b = regions[blueprint.secondary];
+    for (let i = 0; i < count; i++) {
+      const x = i % COLUMNS,
+        z = Math.floor(i / COLUMNS),
+        t = regionWeight(blueprint, x, z);
+      const r = t >= 0.5 ? a : b;
+      const heat = b.heat + (a.heat - b.heat) * t;
+      temperature[i] = Math.round(heat + 0.18 * (temperature[i] - 15));
+      if (water[i]) continue;
+      const relief = b.relief + (a.relief - b.relief) * t;
+      heights[i] = Math.min(100, SEA_LEVEL + (heights[i] - SEA_LEVEL) * relief);
+      biomes[i] = r.biome;
+      if (r === regions.dunes) rain[i] = Math.min(rain[i], 12);
+      if (r === regions.lagoon) rain[i] = Math.max(rain[i], 45);
+    }
+  }
   const gridLayers = { columns: COLUMNS, rows: ROWS, heights, roads, water };
   const drainage = drainTerrain(COLUMNS, ROWS, heights, water, rain);
   const ground = heights.slice();
@@ -425,6 +446,7 @@ export function sampleNativeWorld(
   }
   return {
     seed,
+    blueprint,
     wildlands,
     direction,
     heights,
@@ -561,8 +583,19 @@ export async function terrainAudit(terrain: Terrain, nativeHash: string) {
 }
 
 export function landColor(terrain: Terrain, i: number): string {
-  if (terrain.roads[i]) return roadColor;
+  const plan = terrain.blueprint;
+  const region = plan && regionAt(plan, i % COLUMNS, Math.floor(i / COLUMNS));
+  if (terrain.roads[i])
+    return region === "winter"
+      ? "#97a9b8"
+      : region === "basalt"
+        ? "#836257"
+        : region === "dunes"
+          ? "#bc884f"
+          : roadColor;
+  if (region && region !== "pasture" && region !== "woodland" && !terrain.beaches[i]) return regions[region].ground;
   if (terrain.beaches[i]) return sandColor;
   if (terrain.fields[i]) return terrain.fields[i] === 1 ? "#a2a554" : "#b8a35a";
+  if (region) return regions[region].ground;
   return surfaceColors[terrain.biomes[i]] ?? surfaceColors[4];
 }

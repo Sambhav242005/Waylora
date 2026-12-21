@@ -1,4 +1,5 @@
 import type { VistaAssets } from "./art";
+import { regionAt, density as regionalDensity, treeKind, sea as waterTint } from "./blueprint";
 import { DRAINAGE_DEFAULTS } from "./drainage";
 import { type Encounters, POWER_INFO } from "./encounters";
 import { CHUNK, Expedition, Frontier, type Place } from "./frontier";
@@ -43,11 +44,12 @@ function paintGround(terrain: Terrain): HTMLCanvasElement {
       const south = heights[z + 1 < ROWS ? i + COLUMNS : i];
       const sea = water[i] === 1;
       const bridge = water[i] === 2 && roads[i];
+      const regionalSea = terrain.blueprint && waterTint(terrain.blueprint, regionAt(terrain.blueprint, x, z));
       const color = sea
-        ? WATER
+        ? (regionalSea ?? WATER)
         : bridge
           ? "#bd9c62"
-          : h > 60 && terrain.biomes[i] > 3 && terrain.biomes[i] < 10 && !roads[i]
+          : !terrain.blueprint && h > 60 && terrain.biomes[i] > 3 && terrain.biomes[i] < 10 && !roads[i]
             ? "#aeb19c"
             : landColor(terrain, i);
       let rgb = palette.get(color);
@@ -63,6 +65,7 @@ function paintGround(terrain: Terrain): HTMLCanvasElement {
         !water[i] && !roads[i] && terrain.biomes[i] === 1
           ? 9 * Math.cos(z * 0.68 + Math.sin(x * 0.13 + terrain.seed) * 2)
           : 0;
+      const streamTint = regionalSea ? Number.parseInt(regionalSea.slice(1), 16) : undefined;
       const [red, green, blue] = rgb.map(channel => channel + dune);
       for (let py = 0; py < TEXELS; py++) {
         for (let px = 0; px < TEXELS; px++) {
@@ -74,7 +77,7 @@ function paintGround(terrain: Terrain): HTMLCanvasElement {
           const pixel = pixelIndex * 4;
           // Shallow streams use a muted palette and retain the relief beneath them.
           const opacity = river === 2 ? 1 : river === 1 ? 0.68 : 0;
-          const tint = river === 2 ? channelColor : 0x537f83;
+          const tint = streamTint ?? (river === 2 ? channelColor : 0x537f83);
           image.data[pixel] = (red + tone) * (1 - opacity) + (tint >> 16) * opacity + detail;
           image.data[pixel + 1] = (green + tone) * (1 - opacity) + ((tint >> 8) & 255) * opacity + detail;
           image.data[pixel + 2] = (blue + tone) * (1 - opacity) + (tint & 255) * opacity + detail;
@@ -229,20 +232,34 @@ function placeTrees(terrain: Terrain): Uint8Array {
         continue;
       if (terrain.settlements.some(town => Math.hypot(tx - town.x, tz - town.z) < town.radius + 2)) continue;
       const forest = biome >= 5 && biome <= 9;
-      const density = forest
-        ? 0.56 * (1 - terrain.cuts[i] / 370)
-        : biome === 4
-          ? 0.11
-          : biome === 12
-            ? 0.07
-            : biome === 3
-              ? 0.18
-              : biome === 1
-                ? 0.045
-                : 0;
+      const region = terrain.blueprint && regionAt(terrain.blueprint, tx, tz);
+      const density =
+        terrain.blueprint && region
+          ? regionalDensity(terrain.blueprint, region)
+          : forest
+            ? 0.56 * (1 - terrain.cuts[i] / 370)
+            : biome === 4
+              ? 0.11
+              : biome === 12
+                ? 0.07
+                : biome === 3
+                  ? 0.18
+                  : biome === 1
+                    ? 0.045
+                    : 0;
       const grove = terrain.wildlands ? groveNoise(tx, tz, 13, terrain.seed + 35) : 0.5;
       if (variation(x, z, terrain.seed - 9) >= density * (0.2 + 1.6 * grove)) continue;
-      trees[i] = biome === 1 ? 4 : biome === 3 ? 5 : biome === 8 || biome === 9 ? 2 : jitter > 0.62 ? 3 : 1;
+      trees[i] = region
+        ? treeKind(region)
+        : biome === 1
+          ? 4
+          : biome === 3
+            ? 5
+            : biome === 8 || biome === 9
+              ? 2
+              : jitter > 0.62
+                ? 3
+                : 1;
     }
   }
   return trees;
@@ -494,6 +511,16 @@ export class Explorer {
   resetView(pitch = 0) {
     this.vista?.resetView(pitch);
     this.heading = Math.PI;
+  }
+  faceQuest(camp = false) {
+    const { location: p, field, book } = this.expedition;
+    const target = camp ? book.camp : book.tracked;
+    if (!p || target?.kind !== "quest" || !this.in3D || distance(p, target) < 0.1) return;
+    const angle = Math.atan2(p.x - target.x, p.z - target.z);
+    const slope =
+      (Math.max(0, field.height(p.x, p.z)) - Math.max(0, field.height(target.x, target.z))) / distance(p, target);
+    this.vista?.resetView(Math.max(-0.16, Math.min(0.23, slope)), angle);
+    this.heading = Math.PI + angle;
   }
   rotate(side: number) {
     if (this.in3D) this.vista?.rotate(side);
@@ -838,6 +865,38 @@ export class Explorer {
       scale
     );
     const target = this.expedition.book.tracked;
+    const camp = this.expedition.book.camp;
+    for (const site of [target, camp === target ? undefined : camp]) {
+      if (site?.kind !== "quest" || distance(p, site) > 32) continue;
+      ctx.save();
+      ctx.translate(width / 2 + (site.x - p.x) * scale, height / 2 + (site.z - p.z) * scale);
+      if (site.prop === "witness") ctx.drawImage(this.hero[0], -12, -24, 24, 32);
+      ctx.fillStyle = "#3c2b1f";
+      ctx.fillRect(-7, -23, 3, 24);
+      ctx.fillStyle = "#ffcb61";
+      ctx.fillRect(-5, -23, 13, 8);
+      ctx.fillStyle = "#853b24";
+      ctx.fillRect(-1, -21, 4, 4);
+      if (site.prop !== "witness") {
+        ctx.fillStyle = "#422f1e";
+        ctx.fillRect(-9, -9, 18, 10);
+        ctx.fillStyle = site.prop === "camp" ? "#5eb6ae" : "#eab963";
+        ctx.fillRect(-7, -7, 14, 5);
+        if (site.fate === "ward") {
+          ctx.fillStyle = "#1777d3";
+          ctx.fillRect(-2, -13, 7, 9);
+          ctx.fillStyle = "#86faff";
+          ctx.fillRect(0, -16, 3, 11);
+        } else if (site.fate === "bell") {
+          ctx.fillStyle = "#f5b938";
+          ctx.fillRect(-15, -14, 6, 7);
+          ctx.fillStyle = "#ffe085";
+          ctx.fillRect(-17, -8, 10, 3);
+          ctx.fillRect(-13, -5, 2, 3);
+        }
+      }
+      ctx.restore();
+    }
     if (target && distance(p, target) > REACH) {
       const path = this.expedition.book.route(p, target);
       ctx.save();
@@ -981,6 +1040,8 @@ export class Explorer {
       this.facing,
       trip.book.wearing,
       trip.book.tracked?.id,
+      trip.book.camp?.id,
+      trip.book.camp?.fate,
       this.photo.revision,
       this.god?.drainage,
       this.inspected,
@@ -1014,6 +1075,7 @@ export class Explorer {
             z: player.z,
             roaming: Boolean(trip.location),
             tidecloak: trip.book.wearing,
+            camp: trip.location ? trip.book.camp : undefined,
             waypoint: trip.location ? trip.book.tracked : undefined,
             trail:
               trip.location && trip.book.tracked && !document.body.hasAttribute("data-scenic")

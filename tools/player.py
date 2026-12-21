@@ -4,6 +4,7 @@ import math
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -268,7 +269,11 @@ if __name__ == "__main__":
         value = guide(json.loads(sys.stdin.buffer.read()))
     elif sys.argv[1:] == ["world"]:
         request = json.loads(sys.stdin.buffer.read())
-        value = design_world(request.get("description"), request.get("seed"), ROOT / "runs/fmg_generation")
+        from stw.fmg.legends import with_lore
+        root = ROOT / "runs/fmg_generation"
+        deadline = time.monotonic() + 125  # Leave time for the 135 s player bridge to return the map.
+        design = design_world(request.get("description"), request.get("seed"), root)
+        value = with_lore(design, request["description"], root, deadline - time.monotonic())
     elif sys.argv[1:] == ["forecast"]:
         from pydantic import ValidationError
         from stw.fmg.forecast import forecast_world

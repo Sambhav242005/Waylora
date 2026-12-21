@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="./style.css">
     <link rel="stylesheet" href="./hud.css">
     <link rel="stylesheet" href="./trail-map.css">
+    <link rel="stylesheet" href="./quests.css">
     <link rel="stylesheet" href="./photo.css">
     <script type="module" src="./main.ts"></script>
   </head>
@@ -46,6 +47,10 @@
       <aside class="workbench" id="journal">
         <section class="exploration-panel">
           <h1>World journal</h1>
+          <button type="button" id="journal-quests" class="secondary" disabled aria-haspopup="dialog" aria-controls="world-quests" hidden>
+            <span>World quests <b id="quest-count"></b></span>
+            <strong id="quest-teaser"></strong>
+          </button>
           <div class="atlas-links expedition-links">
             <button type="button" id="roam" class="secondary" title="Leave the roads and cross water">Roam from here · G</button>
             <button type="button" id="landing" class="secondary" title="Travel to the first wilderness landing">Wild landing</button>
@@ -106,7 +111,7 @@
             <select id="road-destination" aria-describedby="road-report"></select>
             <p id="road-report" role="status"></p>
           </div>
-          <button id="quest-toggle" class="secondary" type="button" aria-pressed="false">Optional side quest · off</button>
+          <button id="quest-toggle" class="secondary" type="button" aria-pressed="false">Courier quest · off</button>
         </section>
         <details class="builder-panel"><summary>Generate another world</summary>
         <form id="design">
@@ -130,6 +135,7 @@
           </div>
           <fieldset id="generation-actions">
             <button id="generate" class="primary" type="submit">Generate with local AI</button>
+            <button id="use-offline" type="submit" hidden>Generate with offline rules</button>
             <button id="seed-only" class="secondary" type="submit" formnovalidate>Generate from seed</button>
             <small>Seed mode skips the story prompt and uses a preset.</small>
           </fieldset>
@@ -227,6 +233,10 @@
               <span id="local-weather"></span>
               <span id="performance" hidden></span>
             </div>
+            <button id="quest-open" class="on-foot" type="button" disabled title="World quests (L)" aria-haspopup="dialog" aria-controls="world-quests" aria-keyshortcuts="L" hidden>
+              <kbd>L</kbd> <span>Quests</span>
+            </button>
+            <button id="quest-walk" class="on-foot" type="button" aria-pressed="false" hidden>Walk trail</button>
             <button id="shrines" class="on-foot" type="button" title="Choose a shrine to track (H)" hidden>
               <kbd>H</kbd> Shrines <b id="shrine-count"></b>
             </button>
@@ -323,6 +333,22 @@
         </section>
       </section>
     </main>
+    <dialog id="world-quests" aria-labelledby="quest-progress quest-world">
+      <header class="quest-heading">
+        <svg aria-hidden="true" width="42" height="46" viewBox="0 0 42 46" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linejoin="round">
+          <path d="M4 3h34v30L21 43 4 33z M8 3v28l13 7 13-7V3 M1 3h40"/>
+          <path d="M12 21l6-2 3-10 3 10 6 2-6 2-3 9-3-9z" fill="currentColor"/>
+        </svg>
+        <div><span class="quest-rubric" id="quest-progress">World quests</span><h2 id="quest-world"></h2></div>
+        <button id="quest-close" type="button" autofocus>Done <kbd>Esc</kbd></button>
+      </header>
+      <div class="quest-pages">
+        <nav id="quest-list" aria-label="Quests in this world"></nav>
+        <article id="quest-page" aria-labelledby="quest-title" tabindex="-1"></article>
+      </div>
+      <div id="quest-message" role="status"></div>
+      <footer><span id="quest-proverb"></span><span id="quest-source"></span></footer>
+    </dialog>
     <dialog id="trail-map" aria-labelledby="map-title">
       <header>
         <div><h2 id="map-title">Frontier map</h2><span id="atlas-location"></span></div>

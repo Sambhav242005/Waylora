@@ -31,12 +31,37 @@ class TerrainDesign(BaseModel):
     river_density: float = Field(ge=0.1, le=1)
 
 
+Realm = Literal["winter", "dunes", "lagoon", "basalt", "haunted", "crystal", "pasture", "woodland", "marsh"]
+Axis = Literal["uniform", "north", "south", "east", "west", "patches"]
+
+
+class VisualPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    primary: Realm
+    secondary: Realm
+    primary_location: Axis
+    roofs: Literal["regional", "flat", "steep", "spire", "thatched"]
+    water: Literal["regional", "violet", "turquoise", "blue", "red", "green"]
+    trees: Literal["regional", "dense", "sparse", "bare", "none"]
+    atmosphere: Literal["regional", "mist", "clear", "dust", "twilight"]
+    adaptation: str = Field(max_length=180)
+
+
 class ExplorerDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(min_length=1, max_length=60)
     direction: WorldDirection
     region: Literal["mountains", "marsh", "forest", "plains", "desert", "coast", "badlands"]
     terrain: TerrainDesign
+    visuals: VisualPlan | None = None
+
+    @classmethod
+    def model_json_schema(cls, **kwargs):
+        schema = super().model_json_schema(**kwargs)
+        # Older saved drafts can omit visuals. Always request them for new worlds.
+        schema["properties"]["visuals"] = {"$ref": "#/$defs/VisualPlan"}
+        schema["required"].append("visuals")
+        return schema
 
 
 SYSTEM = """Design terrain for Azgaar's Fantasy Map Generator from the user's world description.
@@ -51,6 +76,13 @@ marsh for wetlands, plains for open fields, and badlands for eroded dry terrain.
 Use a land_fraction near 0.30 for many islands, around 0.50 for a coastline, and near 0.80 for
 inland worlds. Use roughness near 0.90 for steep relief and near 0.10 for flatlands.
 Use river_density near 0.10 for arid worlds and near 1.00 for very wet worlds.
+Choose visuals from the description. winter means snow, dunes means sand, lagoon means tropical,
+basalt means volcanic, haunted means cursed, crystal means luminous, pasture means farmland.
+Use uniform and repeat primary unless distinct environments are requested. primary_location says
+where primary lies relative to secondary. Use patches for interspersed regions.
+For roofs, water, trees and atmosphere use regional unless explicitly specified.
+For adaptation write a short note on unsupported requests, or an empty string. Only terrain,
+plants, materials, lighting and medieval structures can be varied. No new creatures or vehicles.
 Invent a short plain-text world title when none is given.
 Never output coordinates, pixel data, file paths, terrain grids, or executable code."""
 
@@ -196,6 +228,101 @@ def compile_recipe(draft: ExplorerDraft, description: str) -> tuple[dict, dict]:
     return recipe, decision
 
 
+CLIMATES = {
+    "winter": (15, -34), "dunes": (37, 10), "lagoon": (32, 10), "basalt": (32, 5),
+}
+
+
+def visual_blueprint(draft: ExplorerDraft, text: str, recipe: dict) -> dict:
+    """Keep explicit motifs even when a small model misses a named region."""
+    motifs = {
+        "winter": r"frozen|snow\w*|winter|glaciers?|icy|ice|arctic",
+        "dunes": r"deserts?|dunes?|sahara", "lagoon": r"tropical|palms?|tropics",
+        "basalt": r"volcan\w*|lava|magma|basalt|fire and ice",
+        "haunted": r"haunted|cursed|undead|dead trees", "crystal": r"crystal\w*",
+        "pasture": r"farmland|pastures?|countryside|meadows?",
+    }
+    visual = draft.visuals
+    base = visual.primary if visual else {
+        "desert": "dunes", "forest": "woodland", "marsh": "marsh", "badlands": "basalt"
+    }.get(draft.region, "pasture")
+    second = visual.secondary if visual else base
+    axis = visual.primary_location if visual else "uniform"
+    hits = []
+    if not re.search(r"\b(no|not|never|without|avoid|except)\b", text, re.I):
+        hits = [k for k, pattern in motifs.items() if re.search(r"\b(?:" + pattern + r")\b", text, re.I)]
+        if len(hits) == 1:
+            if axis == "uniform" or hits[0] not in (base, second) or not re.search(
+                r"\b(north\w*|south\w*|east\w*|west\w*|split|divided|regions?|border\w*|surrounded)\b", text, re.I
+            ):
+                base, axis = hits[0], "uniform"
+        if len(hits) == 2:
+            if axis == "uniform" or set(hits) != {base, second}:
+                base, second = hits
+                axis = "north" if set(hits) == {"winter", "basalt"} else "patches"
+            for k in hits:
+                match = re.search(r"\b(north|south|east|west)(?:ern)?\s+(?:" + motifs[k] + r")\b", text, re.I)
+                if not match:
+                    match = re.search(r"\b(?:" + motifs[k] + r")\s+(?:in the )?(north|south|east|west)\b", text, re.I)
+                if match:
+                    base, second = k, next(h for h in hits if h != k)
+                    axis = match[1].lower()
+                    break
+    if axis == "uniform" or base == second:
+        second, axis = base, "uniform"
+    if base == second and base in ("winter", "lagoon", "dunes", "basalt"):
+        recipe["equator"], recipe["pole"] = CLIMATES[base]
+        if base == "dunes":
+            recipe["precipitation"] = min(55, recipe["precipitation"])
+    notes = []
+    if len(hits) > 2:
+        notes.append("This world combines two main landscapes. Other requested regions share those environments.")
+    if visual and visual.adaptation.strip():
+        notes.append(visual.adaptation.strip())
+    for pattern, note in [
+        (r"\bfloating (?:cities|city|islands?|kingdom)", "Floating land is represented by grounded highlands."),
+        (r"\b(?:flying trains?|airships?)\b", "Flying transport is unavailable. Travel uses existing routes."),
+        (r"\b(?:lava rivers?|rivers? of lava)\b", "Lava channels use coloured water and remain swimmable."),
+        (r"\bfrozen (?:lakes?|rivers?|seas?)\b", "Icy water remains swimmable."),
+    ]:
+        if re.search(pattern, text, re.I):
+            notes.append(note)
+    traits = {key: getattr(visual, key) if visual else "regional"
+              for key in ("roofs", "water", "trees", "atmosphere")}
+    if re.search(r"\b(?:lava rivers?|rivers? of lava)\b", text, re.I):
+        traits["water"] = "red"
+    if re.search(r"\bfloating (?:cities|city|islands?|kingdom)", text, re.I):
+        recipe["relief"] = max(recipe["relief"], 0.8)
+    if not re.search(r"\b(no|not|without|avoid)\b", text, re.I):
+        for trait, choices in {
+            "water": {"violet": "violet|purple", "turquoise": "turquoise|teal", "red": "red", "green": "green", "blue": "blue"},
+            "roofs": {"flat": "flat", "steep": "steep", "thatched": "thatched", "spire": "spire"},
+            "trees": {"dense": "dense|thick", "bare": "dead|bare", "sparse": "sparse|scattered"},
+        }.items():
+            noun = {"water": r"(water\w*|river\w*|sea\w*|lake\w*)", "roofs": r"(roofs?|rooftops?)",
+                    "trees": r"(trees?|forest\w*|woodland\w*)"}[trait]
+            for choice, pattern in choices.items():
+                if re.search(r"\b(?:" + pattern + r")\s+(?:\w+\s+)?" + noun + r"\b", text, re.I):
+                    traits[trait] = choice
+                    break
+    if re.search(r"\b(?:thick mist|dense fog|foggy|misty)\b", text, re.I):
+        traits["atmosphere"] = "mist"
+    if re.search(r"\b(?:dusty|sandstorms?)\b", text, re.I):
+        traits["atmosphere"] = "dust"
+    if re.search(r"\b(?:forests?|pine woods|groves?|jungle)\b", text, re.I) and traits["trees"] in ("sparse", "none"):
+        traits["trees"] = "regional"
+    if re.search(r"\b(?:no trees|treeless|without trees)\b", text, re.I):
+        traits["trees"] = "none"
+    if re.search(r"\b(?:without|no) (?:snow|ice)\b", text, re.I) and base == "winter":
+        base = second if second != "winter" else "pasture"
+        axis, second = "uniform", base
+    if re.search(r"\b(?:spires?|spire roofs?)\b", text, re.I):
+        traits["roofs"] = "spire"
+    return {"version": 1, "primary": base, "secondary": second, "axis": axis, **traits, "notes": notes,
+            "land": round(draft.terrain.land_fraction, 2), "relief": recipe["relief"],
+            "rain": recipe["precipitation"]}
+
+
 def design_world(description: str, seed: int, audit_root: Path) -> dict:
     if not isinstance(description, str) or not 1 <= len(description.strip()) <= 1800:
         raise ValueError("Describe a world in up to 1,800 characters.")
@@ -234,8 +361,9 @@ def design_world(description: str, seed: int, audit_root: Path) -> dict:
             "alternatives_rejected": ["Generate an unrelated default world.", "Cache rules as a model result."],
         })
     recipe, decision = compile_recipe(draft, text)
-    audit.append_decision(directory, {**decision, "source": source})
-    result = {"title": draft.title, "seed": seed, "controls": recipe, "reason": decision["reason"],
+    blueprint = visual_blueprint(draft, text, recipe)
+    audit.append_decision(directory, {**decision, "source": source, "blueprint": blueprint})
+    result = {"blueprint": blueprint, "title": draft.title, "seed": seed, "controls": recipe, "reason": decision["reason"],
               "direction": decision["direction"], "source": source}
     if source == "offline":
         return save_design(directory, {**result, "run": run_id})

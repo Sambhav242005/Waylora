@@ -10,6 +10,29 @@ Open **Journal** for the clock, road guide, atlas, story choices and optional co
 
 **Wildlands** adds seeded ridges, terraces, meadows and groves before rivers and towns are placed. Select **Original terrain** to use the earlier generator. **Generate from seed** uses a preset selected by the seed and skips the description and local model. **Generate with local AI** uses your description. For the earlier large starter map use [original Alder Reach](http://127.0.0.1:8127/Fantasy-Map-Generator/waylore/?legacy=1). Classic retains the original starter layout.
 
+### Design a world with local AI
+
+In **New world**, describe what you want to see, including directions if they matter. Try “A frozen north with pine forests and a volcanic south with black rock.” Enter a seed and choose **Generate with local AI**. Open the Journal to check the source, regions and any substitutions.
+
+The local model chooses a design using terrain, materials, plants, weather appearance and building parts that Waylore can draw. A design can combine two main landscapes. For example, a request for lava rivers can give the water a red tint. It still behaves like water. The model does not create arbitrary new 3D objects.
+
+If the model cannot supply a design, choose **Retry AI** or **Generate with offline rules**. Both keep the description and seed. Offline rules interpret fewer details. A previously generated design may load from the local model cache.
+
+The browser stores the last world's blueprint so the campaign and new frontier areas can use it after a reload without another model call. Earlier worlds retain their original generation rules. Keep the description, seed, map size and landscape setting if you want to recreate a world. The country map download alone does not include the full playable world.
+
+## Play your world’s quests
+
+Press **L**, tap **Quests** under your health, or open **Journal → World quests**. The book pauses the game. Each world has four linked entries.
+
+1. **World story** introduces a local character. Follow a lead, investigate the evidence and choose a response. Your choice sets the next destination, the ending and the keepsake you earn.
+2. **Local mystery** can be played at any time. Follow a missing apprentice, identify a forgery, aim a sun mirror or answer a coded signal. Read the clue again in **Travel notes**. A wrong answer gives a hint and lets you try again.
+3. **Aftermath** opens when you finish the world story. Help the community build a camp at the site of your decision. Reopen the completed entry and choose **Travel to camp** to return from anywhere in Explore.
+4. **Finale** unlocks when you’ve built the camp and solved the mystery. Fit the two keepsakes to the seal, choose whose advice to hear and bring them back to camp. Decide whether to accept the relic’s price. Your camp keeps a blue ward flame or a brass warning bell. The bargain affects the story and the camp. Weather and combat still follow their usual rules.
+
+Choose **Track from Wild landing** to leave the campaign. Follow the gold trail, check **M** for a route, or select **Walk trail**. Walking stops when you move manually or a creature closes in. Press **E** or tap the gold action at the marker. Tracking a pin or arch replaces the route. Open **L** to pick up a quest again. **T** returns you to the campaign.
+
+The local model can supply a character, guild, relic, proverb, mystery type and the terms of a magical bargain from your description. Naming a character by trade can shape the main plot. Try “a cartographer named Neve” or “a bellmaker named Tor” in two worlds with the same terrain. Waylore builds playable stories around these details, the local landscape and the world’s towns. Presets, older saves and worlds without model lore use seeded regional details. Story patterns can recur across worlds. The cast, decisions and keepsakes stay in this browser with that world. A map download or simulation export does not include them.
+
 ## Explore the endless frontier
 
 Press **T** to set out from a wilderness landing or resume your last expedition. Press **T** again to return to your campaign position. To set out directly from the campaign, press **G**. You can swim across deep water and walk past the charted coast. Both the 3D and overhead views follow you into new terrain.
@@ -138,7 +161,7 @@ Explorer rivers collect rainfall across the finer terrain grid and merge downstr
 
 The explorer starts beside an existing road near a settlement. Named city and town markers appear in the world and minimap, with small roadside building footprints, outlined roads and bridge planks. These footprints are a world-scale representation of the native settlements.
 
-With the side quest off, choose a destination in **Road guide**. After landmarks, the menu lists reachable towns by road distance. Look for the gold ring on **Whole world**, then switch to **Explore** to follow the dotted line. A × marks the first flooded tile on the usual route. If another road is open, the guide shows the detour and its extra distance. Step back onto a road if you wander off. Choose **No destination** to clear the guide. The quest temporarily takes over the guide and restores your selection when switched off.
+With the courier quest off, choose a destination in **Road guide**. After landmarks, the menu lists reachable towns by road distance. Look for the gold ring on **Whole world**, then switch to **Explore** to follow the dotted line. A × marks the first flooded tile on the usual route. If another road is open, the guide shows the detour and its extra distance. Step back onto a road if you wander off. Choose **No destination** to clear the guide. The quest temporarily takes over the guide and restores your selection when switched off.
 
 ## The rain seal
 

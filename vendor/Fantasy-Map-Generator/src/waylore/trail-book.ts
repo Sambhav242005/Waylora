@@ -2,7 +2,14 @@ import type { Frontier, Place } from "./frontier";
 import { METRES_PER_TILE } from "./scale";
 import { TrailPath } from "./trail-path";
 
-export type Site = Place & { id: string; kind: "arch" | "village" | "keep" | "pin"; name: string };
+type Landmark = Place & { id: string; name: string };
+export type QuestSite = Landmark & {
+  kind: "quest";
+  prop: "witness" | "chest" | "beacon" | "stone" | "camp";
+  watch?: boolean;
+  fate?: "ward" | "bell";
+};
+export type Site = (Landmark & { kind: "arch" | "village" | "keep" | "pin" }) | QuestSite;
 export const CHART_WIDTH = 96;
 export const CHART_HEIGHT = 72;
 export const REACH = 2.25;
@@ -55,7 +62,7 @@ export function bearing(from: Place, to: Place) {
   return `${metres} m ${direction}`;
 }
 
-function site(p: Place, kind: Site["kind"], name: string): Site {
+function site(p: Place, kind: Exclude<Site["kind"], "quest">, name: string): Site {
   const x = Math.floor(p.x),
     z = Math.floor(p.z);
   return { x: x + 0.5, z: z + 0.5, kind, id: `${kind}/${x}/${z}`, name };
@@ -73,6 +80,8 @@ export class TrailBook {
   private readonly closeArches: Site[] = [];
   private readonly directions = new TrailPath();
   tracked?: Site;
+  camp?: QuestSite;
+  private pendingQuest?: string;
   wearing = false;
   temporary = false;
   private key = "";
@@ -100,7 +109,7 @@ export class TrailBook {
     this.key = `waylore-trail-v1-${saveKey}`;
     this.steps.length = this.closeArches.length = 0;
     this.towns.length = this.pages.length = this.pins.length = 0;
-    this.tracked = undefined;
+    this.tracked = this.camp = this.pendingQuest = undefined;
     this.temporary = this.wearing = false;
     try {
       const data = JSON.parse(localStorage.getItem(this.key) ?? "null");
@@ -116,6 +125,7 @@ export class TrailBook {
       recover(data.pages, this.pages, ["arch"], PAGES.length);
       recover(data.towns, this.towns, ["keep", "village"], MAX_TOWNS);
       recover(data.pins, this.pins, ["pin"], MAX_PINS);
+      if (data.tracked?.kind === "quest") this.pendingQuest = data.tracked.id;
       const target = this.restore(data.tracked);
       this.tracked = target?.kind === "pin" ? this.pins.find(p => p.id === target.id) : target;
       this.wearing = this.complete && data.wearing === true;
@@ -190,6 +200,12 @@ export class TrailBook {
     return { id: arch.id, pan: (right * 0.82) / Math.max(range, 1.5) };
   }
 
+  // Only restore an objective by matching the current quest. Never trust saved coordinates.
+  restoreQuest(sites: QuestSite[]) {
+    if (this.pendingQuest) this.tracked = sites.find(s => s.id === this.pendingQuest);
+    this.pendingQuest = undefined;
+  }
+
   track(next?: Site) {
     this.tracked = next;
     this.save();
@@ -228,6 +244,10 @@ export class TrailBook {
 
   nearby(p: Place) {
     const sites = new Map<string, Site>();
+    for (const s of [this.tracked, this.camp]) {
+      if (s?.kind === "quest" && Math.abs(s.x - p.x) < CHART_WIDTH / 2 && Math.abs(s.z - p.z) < CHART_HEIGHT / 2)
+        sites.set(s.id, s);
+    }
     const left = Math.floor(p.x) - CHART_WIDTH / 2,
       top = Math.floor(p.z) - CHART_HEIGHT / 2;
     for (let x = left; x < left + CHART_WIDTH; x++) {
