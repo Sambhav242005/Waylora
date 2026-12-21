@@ -33,6 +33,19 @@ Choose **Track from Wild landing** to leave the campaign. Follow the gold trail,
 
 The local model can supply a character, guild, relic, proverb, mystery type and the terms of a magical bargain from your description. Naming a character by trade can shape the main plot. Try “a cartographer named Neve” or “a bellmaker named Tor” in two worlds with the same terrain. Waylore builds playable stories around these details, the local landscape and the world’s towns. Presets, older saves and worlds without model lore use seeded regional details. Story patterns can recur across worlds. The cast, decisions and keepsakes stay in this browser with that world. A map download or simulation export does not include them.
 
+### Try the four filmed worlds
+
+[Watch Four Worlds, Four Choices](docs/media/Waylore-Worlds-and-Stories.mp4) (1 min 41 sec). The film shows one possible outcome for each story. The generation wait is shortened.
+
+In **New world**, choose **Wildlands**, set the seed, paste a description below and select **Generate with local AI**. Press **L** in Explore to open your quest journal. Waylore can reuse a local AI design from its cache. A fresh model run can change names, scenery and story details.
+
+| Time | World | Seed | Description |
+| --- | --- | --- | --- |
+| 0:09.6 | Frozen Empire | 31821 | A frozen empire with snowy mountains, glaciers, pine forests and ancient stone fortresses with steep roofs. |
+| 0:31.2 | Copper Reach | 628471 | A quiet desert country of golden dunes, flat sandstone houses and green oases called Copper Reach. A cartographer named Neve and the Brass Swifts guard the Amber Compass. A mapmaker is accused of forgery. |
+| 0:52.8 | Crystal Haven | 31821 | A crystal wonderland with glowing turquoise crystal formations, spires, violet rivers and magical forests. |
+| 1:14.4 | Tropical Archipelago | 31821 | A tropical archipelago of small islands, palms, clear turquoise water, thatched roofs and sandy beaches. |
+
 ## Explore the endless frontier
 
 Press **T** to set out from a wilderness landing or resume your last expedition. Press **T** again to return to your campaign position. To set out directly from the campaign, press **G**. You can swim across deep water and walk past the charted coast. Both the 3D and overhead views follow you into new terrain.
