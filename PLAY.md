@@ -35,7 +35,7 @@ The local model can supply a character, guild, relic, proverb, mystery type and 
 
 ### Try the four filmed worlds
 
-[Watch Four Worlds, Four Choices](docs/media/Waylore-Worlds-and-Stories.mp4) (1 min 41 sec). The film shows one possible outcome for each story. The generation wait is shortened.
+[Watch Four Worlds, Four Choices](docs/media/Waylore-Worlds-and-Stories.mp4) (1 min 41 sec). The film shows one possible outcome for each story. It was recorded at 1080p with [High graphics and FXAA](#adjust-the-3d-view). The edit shortens world generation and travel.
 
 In **New world**, choose **Wildlands**, set the seed, paste a description below and select **Generate with local AI**. Press **L** in Explore to open your quest journal. Waylore can reuse a local AI design from its cache. A fresh model run can change names, scenery and story details.
 

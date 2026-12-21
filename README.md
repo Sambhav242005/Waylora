@@ -18,10 +18,11 @@ In the first playable chapter, **The rain seal**, explore a castle and a dungeon
 ## Videos
 
 - [Four Worlds, Four Choices](docs/media/Waylore-Worlds-and-Stories.mp4) (1 min 41 sec) follows four quests from the frozen empire to the low tide market. [Try the prompts and seeds](PLAY.md#try-the-four-filmed-worlds).
+- [The Coast Road](docs/media/Waylore-The-Coast-Road.mp4) (36 sec) follows a tropical archipelago from the first prompt to a flood. Watch the road between the markers at 0:23.
 - [Launch video — describe a world, explore its terrain](brag-output/brag.mp4)
 - [Gameplay video — collect medicine, walk to the healer, watch a storm close roads](brag-output-gameplay/brag-gameplay.mp4)
 
-*Four Worlds, Four Choices* has an original score. Music for the launch and gameplay videos is by Sascha Ende, ende.app (CC BY 4.0).
+*Four Worlds, Four Choices* and *The Coast Road* share an original score. Music for the launch and gameplay videos is by Sascha Ende, ende.app (CC BY 4.0).
 
 Play locally with [`Play Waylore.cmd`](Play%20Waylore.cmd), or open
 <http://127.0.0.1:8127/Fantasy-Map-Generator/waylore/> once the local app is running.
