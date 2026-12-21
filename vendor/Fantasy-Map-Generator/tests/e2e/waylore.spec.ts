@@ -817,6 +817,11 @@ test("Waylore renders the same shore, grove and gate through changing light", as
     await capture(site + "-dawn");
   }
   const graphics = page.locator("#graphics");
+  const edges = page.locator("#edge-smoothing");
+  const vista = page.locator("canvas.vista");
+  const supportsEffects = await vista.evaluate(canvas =>
+    Boolean((canvas as HTMLCanvasElement).getContext("webgl2")?.getExtension("EXT_color_buffer_float"))
+  );
   const resolution = () => page.locator("canvas.vista").evaluate(el => (el as HTMLCanvasElement).width);
   await land("shore");
   // Closing the journal widens the stage before the next WebGL frame resizes its drawing buffer.
@@ -839,13 +844,26 @@ test("Waylore renders the same shore, grove and gate through changing light", as
   });
   for (const option of ["fast", "balanced", "high"]) {
     await journal.click();
+    if (supportsEffects) {
+      await expect(edges).toBeVisible();
+      await expect(edges).toHaveValue("auto");
+    } else await expect(edges).toBeHidden();
     await graphics.selectOption(option);
     await journal.click();
     await settle(page);
     await expect(stage).toHaveAttribute("data-camera", "3d");
     if (option === "fast") expect(await resolution()).toBeLessThan(fullWidth);
     if (option === "high") expect(await resolution()).toBe(fullWidth);
+    if (supportsEffects) await expect(vista).toHaveAttribute("data-smoothing", option === "high" ? "fxaa" : "off");
     await capture("shore-" + option);
+  }
+  if (supportsEffects) {
+    await journal.click();
+    await edges.selectOption("off");
+    await expect(vista).toHaveAttribute("data-smoothing", "off");
+    await edges.selectOption("auto");
+    await expect(vista).toHaveAttribute("data-smoothing", "fxaa");
+    await journal.click();
   }
   const programs = await finishCounting.evaluate(stop => stop());
   await finishCounting.dispose();
@@ -877,10 +895,19 @@ test("Waylore renders the same shore, grove and gate through changing light", as
   await expect(page.locator("#position")).not.toHaveText(start);
   await journal.click();
   await graphics.selectOption("balanced");
+  if (supportsEffects) {
+    await expect(vista).toHaveAttribute("data-smoothing", "off");
+    await edges.selectOption("on");
+    await expect(vista).toHaveAttribute("data-smoothing", "fxaa");
+  }
   await journal.click();
   await page.reload();
   await expect(page.locator("#position")).toHaveText(/^-?\d+, -?\d+$/, { timeout: 90000 });
   await expect(graphics).toHaveValue("balanced");
+  if (supportsEffects) {
+    await expect(edges).toHaveValue("on");
+    await expect(vista).toHaveAttribute("data-smoothing", "fxaa");
+  }
   await expect(stage).toHaveAttribute("data-camera", "3d");
   await settle(page);
   expect(errors).toEqual([]);

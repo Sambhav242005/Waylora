@@ -74,12 +74,14 @@ Pins, discoveries, tracking and cloak choice are saved separately for each world
 
 ## Adjust the 3D view
 
-Open **Journal → 3D graphics** to change quality while playing. The browser remembers your last choice across worlds. Press **V** to hide the controls for a clear view. **V** or **Esc** brings them back.
+Open **Journal → 3D graphics** to change quality while playing. Press **V** to hide the controls for a clear view. **V** or **Esc** brings them back.
+
+On supported devices, **Journal → Extra edge smoothing** softens jagged outlines on roofs, trees and armour. **Auto** applies FXAA when the game is rendering at High, including in Adaptive mode. Choose **FXAA** to smooth Balanced too, or **Off** for sharper fine detail without changing the lighting. Fast and very small views skip this effect. The browser remembers both graphics settings across worlds.
 
 For a still picture, press **K** in 3D or choose **Journal → Photo mode**. Time and combat pause. Drag or use the arrow keys to frame the view, and zoom with the wheel or **−** and **+**. Use **View** to widen or narrow the field of view. Toggle **Knight** for a landscape, turn on **Grid** for alignment or use **Reset** to return to your starting angle. **Save PNG** downloads the rendered scene at the current graphics resolution without the grid, controls or labels. **Done**, **K** or **Esc** restores the gameplay camera and resumes play.
 
 - **Adaptive** starts at Balanced and aims for 30 fps. It lowers scene resolution or detail during sustained slowdowns and raises them again when there’s room. Menus and text stay sharp. Try this if looking around feels choppy.
-- **High** uses finer ground relief, denser grass, reflected scenery and the most detailed lighting. This is the desktop default.
+- **High** uses finer ground relief, denser grass, reflected scenery and the most detailed lighting. On supported devices, bright surfaces give off a soft glow and subtle dithering reduces colour bands in skies and fog. This is the desktop default.
 - **Balanced** lowers reflection and lighting resolution and reduces the number of grass blades and particles. This is the default on touch devices.
 - **Fast** reduces resolution and foliage, keeps moving water and soft shadows, and skips the extra reflection and lighting passes.
 

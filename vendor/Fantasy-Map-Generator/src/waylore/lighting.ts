@@ -3,6 +3,7 @@ import {
   DepthTexture,
   type DirectionalLight,
   HalfFloatType,
+  LinearMipmapLinearFilter,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -20,7 +21,8 @@ import {
   type WebGLRenderer,
   WebGLRenderTarget
 } from "three";
-import type { Detail } from "./patterns";
+import { fxaa } from "./fxaa";
+import type { Detail, EdgeSmoothing } from "./patterns";
 
 // Submit the scene's shaders together so the driver can work on them in
 // parallel. The output target must already be bound for the right colour space.
@@ -167,12 +169,36 @@ const gather = `
   }
 `;
 
+// Four bilinear samples cover a 4x4 block. Extract highlights before building
+// the mip chain so a bright window can light its surround without a hard rim.
+const highlights = `
+  varying vec2 pos;
+  uniform sampler2D colour;
+  uniform vec2 pixels;
+  vec3 bright(vec2 uv){
+    vec3 c=texture2D(colour,uv).rgb;
+    float peak=max(c.r,max(c.g,c.b));
+    float excess=max(0.,peak-.74);
+    float energy=excess*excess/(excess+.18);
+    return c*(min(2.5,energy)/max(.001,peak));
+  }
+  void main(){
+    vec2 flip=vec2(pixels.x,-pixels.y);
+    vec3 sum=bright(pos+pixels)+bright(pos-pixels)+bright(pos+flip)+bright(pos-flip);
+    gl_FragColor=vec4(.25*sum,1.);
+  }
+`;
+
 // Upsample light only from matching depth layers. Full-resolution colour
 // never passes through a half-resolution target, preserving leaf silhouettes,
 // fine armour and textural detail at high-contrast edges.
 const composite = `
   ${sampling}
-  uniform sampler2D scatterMap;
+  #ifndef TONE_MAPPING
+    #include <tonemapping_pars_fragment>
+  #endif
+  uniform sampler2D scatterMap,highlightsMap;
+  uniform float quality;
   uniform vec2 grid;
   void tap(vec2 uv,float weight,float depth,inout vec4 light,inout float sum){
     float d=depthAt(snapped(uv));
@@ -199,14 +225,30 @@ const composite = `
     tap(bl+1./grid,f.x*f.y,d,light,total);
     light/=total;
     raw=raw*light.a+light.rgb;
-    vec3 glow=bloom(vec2(1.4,1.4))+bloom(vec2(-1.4,1.4))
-      +bloom(vec2(1.4,-1.4))+bloom(vec2(-1.4,-1.4));
-    glow+=.55*(bloom(vec2(-4.3,0.))+bloom(vec2(4.3,0.))
-      +bloom(vec2(0.,-4.3))+bloom(vec2(0.,4.3)));
-    raw+=glow*.042;
+    if(quality>.5){
+      raw+=.11*textureLod(highlightsMap,pos,0.).rgb
+          +.10*textureLod(highlightsMap,pos,1.4).rgb
+          +.08*textureLod(highlightsMap,pos,2.7).rgb;
+    }else{
+      vec3 glow=bloom(vec2(1.4,1.4))+bloom(vec2(-1.4,1.4))
+        +bloom(vec2(1.4,-1.4))+bloom(vec2(-1.4,-1.4));
+      glow+=.55*(bloom(vec2(-4.3,0.))+bloom(vec2(4.3,0.))
+        +bloom(vec2(0.,-4.3))+bloom(vec2(0.,4.3)));
+      raw+=glow*.042;
+    }
     gl_FragColor=vec4(raw,1.);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
+    #ifdef TONE_MAPPING
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    #else
+      // Offscreen targets bypass Three's display transform. FXAA needs display luminance.
+      gl_FragColor=sRGBTransferOETF(vec4(ACESFilmicToneMapping(raw),1.));
+      gl_FragColor.a=dot(gl_FragColor.rgb,vec3(.299,.587,.114));
+    #endif
+    if(quality>.5){
+      float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+      gl_FragColor.rgb+=(grain-.5)/255.;
+    }
   }
 `;
 
@@ -227,9 +269,41 @@ export class Lighting {
     colour: { value: this.target.texture },
     depthMap: { value: this.target.depthTexture },
     pixels: { value: new Vector2() },
-    clipRange: { value: new Vector2() }
+    clipRange: { value: new Vector2() },
+    quality: { value: 1 }
   };
   private readonly plane = new PlaneGeometry(2, 2);
+  private readonly glow = new WebGLRenderTarget(1, 1, {
+    type: HalfFloatType,
+    minFilter: LinearMipmapLinearFilter,
+    generateMipmaps: true,
+    depthBuffer: false
+  });
+  private readonly extract = new Mesh(
+    this.plane,
+    new ShaderMaterial({
+      vertexShader: fullscreen,
+      fragmentShader: highlights,
+      uniforms: { colour: this.shared.colour, pixels: this.shared.pixels },
+      depthTest: false,
+      depthWrite: false
+    })
+  );
+  private readonly display = new WebGLRenderTarget(1, 1, { depthBuffer: false });
+  private readonly smooth = new Mesh(
+    this.plane,
+    new ShaderMaterial({
+      vertexShader: fullscreen,
+      fragmentShader: fxaa,
+      uniforms: {
+        image: { value: this.display.texture },
+        pixels: this.shared.pixels
+      },
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false
+    })
+  );
   private readonly copy = new Mesh(
     this.plane,
     new MeshBasicMaterial({ map: this.target.texture, depthTest: false, depthWrite: false })
@@ -253,7 +327,6 @@ export class Lighting {
         sunColour: { value: new Color() },
         airTint: { value: new Color() },
         focal: { value: 1 },
-        quality: { value: 1 },
         clock: { value: 0 },
         haze: { value: 0 },
         densityMap: { value: null }
@@ -270,6 +343,7 @@ export class Lighting {
       uniforms: {
         ...this.shared,
         scatterMap: { value: this.scattered.texture },
+        highlightsMap: { value: this.glow.texture },
         grid: { value: new Vector2() }
       }
     })
@@ -287,18 +361,30 @@ export class Lighting {
     this.target.samples = counts?.some(n => n >= 2) ? 2 : 0;
   }
 
-  draw(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, detail: Detail, time: number, haze: number) {
+  draw(
+    renderer: WebGLRenderer,
+    scene: Scene,
+    camera: PerspectiveCamera,
+    detail: Detail,
+    time: number,
+    haze: number,
+    smoothing: EdgeSmoothing = "auto"
+  ) {
     const { width, height } = renderer.domElement;
-    // Switching the scene between linear and screen output recompiles every
-    // material. Keep it linear and let a single screen pass do tone mapping.
+    const effects = detail !== "fast" && width >= 240 && height >= 180;
+    const smooth = effects && (smoothing === "auto" ? detail === "high" : smoothing === "on");
+    const bloom = effects && detail === "high";
+    this.glow.setSize(bloom ? Math.ceil(width / 4) : 1, bloom ? Math.ceil(height / 4) : 1);
+    this.display.setSize(smooth ? width : 1, smooth ? height : 1);
+    // Keep scene materials linear when changing tiers. Only the final passes change.
     this.target.setSize(width, height);
     renderer.setRenderTarget(this.target);
     drawScene(renderer, scene, camera);
-    if (detail === "fast" || width < 240 || height < 180) {
+    if (!effects) {
       this.scattered.setSize(1, 1);
       renderer.setRenderTarget(null);
       renderer.render(this.copy, this.screen);
-      return;
+      return false;
     }
     const divisor = detail === "high" ? 2 : 3;
     const w = Math.ceil(width / divisor),
@@ -327,10 +413,23 @@ export class Lighting {
     this.finish.material.uniforms.grid.value.set(w, h);
     renderer.setRenderTarget(this.scattered);
     renderer.render(this.first, this.screen);
-    renderer.setRenderTarget(null);
+    if (bloom) {
+      renderer.setRenderTarget(this.glow);
+      renderer.render(this.extract, this.screen);
+    }
+    renderer.setRenderTarget(smooth ? this.display : null);
     renderer.render(this.finish, this.screen);
+    if (smooth) {
+      renderer.setRenderTarget(null);
+      renderer.render(this.smooth, this.screen);
+    }
+    return smooth;
   }
   dispose() {
+    this.glow.dispose();
+    this.extract.material.dispose();
+    this.display.dispose();
+    this.smooth.material.dispose();
     this.target.dispose();
     this.scattered.dispose();
     this.plane.dispose();

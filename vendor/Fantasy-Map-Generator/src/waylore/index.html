@@ -66,6 +66,14 @@
             <option value="balanced">Balanced · lighter effects</option>
             <option value="fast">Fast · lower resolution</option>
           </select>
+          <div id="edge-controls" hidden>
+            <label for="edge-smoothing">Extra edge smoothing</label>
+            <select id="edge-smoothing">
+              <option value="auto">Auto · High only</option>
+              <option value="on">FXAA · High and Balanced</option>
+              <option value="off">Off · original edges</option>
+            </select>
+          </div>
           <label for="motion-mode">Motion</label>
           <select id="motion-mode" aria-describedby="motion-hint">
             <option value="system">Use device preference</option>

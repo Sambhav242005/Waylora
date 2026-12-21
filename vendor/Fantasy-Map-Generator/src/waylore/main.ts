@@ -21,7 +21,7 @@ import {
   roadStops
 } from "./journey";
 import type { Lore } from "./legends";
-import { chooseDetail, defaultDetail } from "./patterns";
+import { chooseDetail, defaultDetail, edgeSmoothing } from "./patterns";
 import { PhotoPanel } from "./photo-panel";
 import { FrameMeter, MovementKeys, PlayClock } from "./play-loop";
 import { QuestPanel, questDialog } from "./quest-panel";
@@ -148,6 +148,23 @@ const directorSwitch = $<HTMLInputElement>("director");
 const journalButton = $("journal-toggle");
 const graphics = $("graphics") as HTMLSelectElement;
 graphics.value = defaultDetail();
+const edgeControls = $("edge-controls");
+const edges = $<HTMLSelectElement>("edge-smoothing");
+const edgeKey = "waylore-edge-smoothing";
+try {
+  edges.value = edgeSmoothing(localStorage.getItem(edgeKey));
+} catch {
+  /* Keep the default if storage is unavailable. */
+}
+edges.onchange = () => {
+  if (explorer) explorer.smoothing = edgeSmoothing(edges.value);
+  meter.reset();
+  try {
+    localStorage.setItem(edgeKey, edges.value);
+  } catch {
+    /* Keep the session choice. */
+  }
+};
 const motionMode = $<HTMLSelectElement>("motion-mode");
 const systemMotion = matchMedia("(prefers-reduced-motion: reduce)");
 let reducedMotion = systemMotion.matches;
@@ -268,10 +285,12 @@ $("open-photo").onclick = () => {
 };
 function cameraControls() {
   const mode = explorer?.in3D ? "3d" : "2d";
-  if (stage.dataset.camera === mode) return;
+  const hideSmoothing = mode !== "3d" || !explorer?.supportsSmoothing;
+  if (stage.dataset.camera === mode && edgeControls.hidden === hideSmoothing) return;
   meter.reset();
   if (mode === "2d" && document.body.hasAttribute("data-scenic")) scenic(false);
   stage.dataset.camera = mode;
+  edgeControls.hidden = hideSmoothing;
   $("open-photo").hidden = mode !== "3d";
   $("camera").textContent = mode === "3d" ? "2D" : "3D";
   canvas.setAttribute(
@@ -1168,6 +1187,7 @@ async function loadWorld(design: Design): Promise<void> {
       message => ($("director-report").textContent = message)
     );
     explorer = nextExplorer;
+    if (explorer) explorer.smoothing = edgeSmoothing(edges.value);
     trailMap = explorer ? new TrailMap(explorer.expedition.book) : undefined;
     $("quest-open").hidden = $("journal-quests").hidden = !explorer;
     questPanel = explorer

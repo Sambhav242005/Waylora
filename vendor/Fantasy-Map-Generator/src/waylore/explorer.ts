@@ -5,7 +5,7 @@ import { type Encounters, POWER_INFO } from "./encounters";
 import { CHUNK, Expedition, Frontier, type Place } from "./frontier";
 import { journeyGoal, type RoadStop } from "./journey";
 import { drawCombat, drawOverlays, drawWaypoint } from "./overlays";
-import type { GraphicsSetting } from "./patterns";
+import type { EdgeSmoothing, GraphicsSetting } from "./patterns";
 import { PhotoMode } from "./photo";
 import { Footwork } from "./play-loop";
 import type { Shrine } from "./sanctuaries";
@@ -456,6 +456,10 @@ export class Explorer {
   }
   readonly expedition: Expedition;
   private vista?: Vista;
+  smoothing: EdgeSmoothing = "auto";
+  get supportsSmoothing() {
+    return this.vista?.supportsSmoothing;
+  }
   readonly photo = new PhotoMode();
   setDetail(value: GraphicsSetting) {
     this.vista?.setDetail(value);
@@ -465,7 +469,7 @@ export class Explorer {
   get renderStatus() {
     if (!this.in3D || !this.vista) return `${this.tileScale.toFixed(1)} px/tile`;
     const { width, height, dataset } = this.vista.canvas;
-    return `${dataset.quality} · ${width}×${height}`;
+    return `${dataset.quality}${dataset.smoothing === "fxaa" ? " + FXAA" : ""} · ${width}×${height}`;
   }
   private perspective = false;
   private steps = 0;
@@ -1074,6 +1078,7 @@ export class Explorer {
             x: player.x,
             z: player.z,
             roaming: Boolean(trip.location),
+            smoothing: this.smoothing,
             tidecloak: trip.book.wearing,
             camp: trip.location ? trip.book.camp : undefined,
             waypoint: trip.location ? trip.book.tracked : undefined,

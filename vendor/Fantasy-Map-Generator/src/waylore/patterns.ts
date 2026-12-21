@@ -3,6 +3,11 @@ import { scatter } from "./frontier";
 
 export type Detail = "high" | "balanced" | "fast";
 export type GraphicsSetting = Detail | "auto";
+export type EdgeSmoothing = "auto" | "on" | "off";
+
+export function edgeSmoothing(value: string | null): EdgeSmoothing {
+  return value === "on" || value === "off" ? value : "auto";
+}
 
 const detailKey = "waylore-graphics";
 let preference: GraphicsSetting | undefined;

@@ -45,7 +45,14 @@ import { Landscape, Materials } from "./landscape";
 import { drawScene, Lighting } from "./lighting";
 import { drawWaypoint } from "./overlays";
 import { Particles } from "./particles";
-import { AdaptiveDetail, type Detail, defaultDetail, type GraphicsSetting, renderRatio } from "./patterns";
+import {
+  AdaptiveDetail,
+  type Detail,
+  defaultDetail,
+  type EdgeSmoothing,
+  type GraphicsSetting,
+  renderRatio
+} from "./patterns";
 import { fieldOfView, type PhotoMode } from "./photo";
 import type { Shrine } from "./sanctuaries";
 import {
@@ -207,6 +214,7 @@ class Details {
 }
 
 export interface SceneFrame {
+  smoothing: EdgeSmoothing;
   roaming: boolean;
   tidecloak: boolean;
   waypoint?: Site;
@@ -302,6 +310,10 @@ export class Vista {
     this.targetDistance = this.photo.live.distance = FOLLOW_DISTANCE;
     this.altitude = undefined;
     this.lift = 0;
+  }
+
+  get supportsSmoothing() {
+    return !!this.lighting;
   }
 
   setDetail(value: GraphicsSetting) {
@@ -1219,8 +1231,11 @@ export class Vista {
     // Reflection shaders use the sun's comparison texture. The main
     // camera creates it on the first frame of a new renderer.
     if (sun.shadow.map?.depthTexture) this.land.sea.reflect(renderer, this.scene, camera, this.detail);
-    if (this.lighting) this.lighting.draw(renderer, this.scene, camera, this.detail, frame.time, haze);
-    else drawScene(renderer, this.scene, camera);
+    if (this.lighting) {
+      const active = this.lighting.draw(renderer, this.scene, camera, this.detail, frame.time, haze, frame.smoothing);
+      const mode = active ? "fxaa" : "off";
+      if (this.canvas.dataset.smoothing !== mode) this.canvas.dataset.smoothing = mode;
+    } else drawScene(renderer, this.scene, camera);
     if (composing) this.photo.rendered(this.canvas);
     else this.overlay(frame, ctx);
   }

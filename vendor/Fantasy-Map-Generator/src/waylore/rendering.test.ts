@@ -21,7 +21,17 @@ import { GroundRings } from "./ground-rings";
 import { focusRelief, patchGeometry, RidgeGrid, refinePatch } from "./landscape";
 import { drawScene, Lighting } from "./lighting";
 import { Particles } from "./particles";
-import { AdaptiveDetail, Meadow, periodic, poissonSquare, renderRatio, turbulence } from "./patterns";
+import {
+  AdaptiveDetail,
+  type Detail,
+  type EdgeSmoothing,
+  edgeSmoothing,
+  Meadow,
+  periodic,
+  poissonSquare,
+  renderRatio,
+  turbulence
+} from "./patterns";
 import type { Terrain } from "./terrain";
 import { currentField, mirrorView, Water } from "./water";
 import { FoliageView } from "./wildlife";
@@ -401,7 +411,13 @@ it("submits the scene shaders together before the first draw and skips preparati
   expect(gl.render).toHaveBeenCalledTimes(2);
 });
 
-it("keeps the same scene shader target across graphics changes and skips light scattering on Fast", () => {
+it("validates the stored edge smoothing preference", () => {
+  for (const value of [null, "", "always", "high", "auto"]) expect(edgeSmoothing(value)).toBe("auto");
+  expect(edgeSmoothing("off")).toBe("off");
+  expect(edgeSmoothing("on")).toBe("on");
+});
+
+it("keeps one scene target and resizes the optional bloom and edge passes independently", () => {
   const passes: (WebGLRenderTarget | null)[] = [];
   let output: WebGLRenderTarget | null = null;
   const renderer = {
@@ -417,17 +433,50 @@ it("keeps the same scene shader target across graphics changes and skips light s
   const lighting = new Lighting(noise, new DirectionalLight(), [new PointLight(), new PointLight()], renderer);
   const scene = new Scene();
   const camera = new PerspectiveCamera();
+  const draw = (tier: Detail, mode: EdgeSmoothing = "auto") => {
+    passes.length = 0;
+    const active = lighting.draw(renderer, scene, camera, tier, 0, 0, mode);
+    expect(passes.at(-1)).toBeNull();
+    return active;
+  };
   try {
-    for (const detail of ["balanced", "fast", "high"] as const) {
-      lighting.draw(renderer, scene, camera, detail, 0, 0);
-    }
-    const [main, light] = passes;
-    expect(main).not.toBeNull();
-    expect(light).not.toBe(main);
-    expect(passes).toHaveLength(8);
-    expect(passes[3]).toBe(main);
-    expect(passes[5]).toBe(main);
-    for (const i of [2, 4, 7]) expect(passes[i]).toBeNull();
+    expect(draw("high")).toBe(true);
+    expect(passes).toHaveLength(5);
+    const [main, light, glow, display] = passes;
+    expect(new Set(passes).size).toBe(5);
+    expect(main?.samples).toBe(0);
+    expect(light).toMatchObject({ width: 480, height: 270 });
+    expect(glow).toMatchObject({ width: 240, height: 135, depthBuffer: false });
+    expect(glow?.texture.generateMipmaps).toBe(true);
+    expect(display).toMatchObject({ width: 960, height: 540, depthBuffer: false });
+    expect(draw("high", "off")).toBe(false);
+    expect(passes).toHaveLength(4);
+    expect(passes[2]).toBe(glow);
+    expect(display?.width).toBe(1);
+
+    expect(draw("balanced")).toBe(false);
+    expect(passes).toHaveLength(3);
+    expect(passes[0]).toBe(main);
+    expect(passes[1]).toBe(light);
+    expect(glow?.width).toBe(1);
+    renderer.domElement.width = 1281;
+    expect(draw("balanced", "on")).toBe(true);
+    expect(passes).toHaveLength(4);
+    expect(passes[2]).toBe(display);
+    expect(display?.width).toBe(1281);
+    expect(draw("fast", "on")).toBe(false);
+    expect(passes).toHaveLength(2);
+    expect(passes[0]).toBe(main);
+    expect(display?.width).toBe(1);
+    expect(light?.width).toBe(1);
+
+    renderer.domElement.height = 179;
+    expect(draw("high", "on")).toBe(false);
+    expect(passes).toHaveLength(2);
+    renderer.domElement.height = 721;
+    expect(draw("high")).toBe(true);
+    expect(glow).toMatchObject({ width: 321, height: 181 });
+    expect(display).toMatchObject({ width: 1281, height: 721 });
   } finally {
     lighting.dispose();
     noise.dispose();
